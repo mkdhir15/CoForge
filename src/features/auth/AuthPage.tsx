@@ -148,9 +148,9 @@ export function AuthPage() {
                 <p className="font-semibold">Supabase OAuth Environment Required</p>
                 <p className="mt-0.5 text-amber-800">
                   Add <code className="font-mono font-semibold">VITE_SUPABASE_URL</code> and{' '}
-                  <code className="font-mono font-semibold">VITE_SUPABASE_ANON_KEY</code> to your{' '}
-                  <code className="font-mono font-semibold">.env</code> file to enable live Google
-                  and GitHub authentication.
+                  <code className="font-mono font-semibold">VITE_SUPABASE_PUBLISHABLE_KEY</code> to
+                  your <code className="font-mono font-semibold">.env</code> file to enable live
+                  Google and GitHub authentication.
                 </p>
               </div>
             </div>

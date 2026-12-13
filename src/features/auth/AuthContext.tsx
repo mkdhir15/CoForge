@@ -84,7 +84,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return {
         ok: false,
         error:
-          'Authentication requires VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY configured in your .env file.',
+          'Authentication requires VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY configured in your .env file.',
       }
     }
 
