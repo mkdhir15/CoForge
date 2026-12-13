@@ -1,0 +1,63 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  --color-daylight: #FFFFFF;
+  --color-surface: #F8FAFC;
+  --color-surface-muted: #F4F4F5;
+  --color-border-subtle: #E4E4E7;
+  --color-charcoal: #18181B;
+  --color-trust: #059669;
+  --color-lime-accent: #BEF264;
+}
+
+@layer base {
+  html {
+    background-color: #FFFFFF;
+    color: #111827;
+    font-family: var(--font-sans);
+    color-scheme: light;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background-color: #FFFFFF;
+    color: #111827;
+    overflow-x: hidden;
+  }
+
+  /* Clean minimal daylight scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #F4F4F5;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #D4D4D8;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #A1A1AA;
+  }
+}
+
+.daylight-card-shadow {
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.05);
+}
+
+.daylight-hero-glow {
+  background: radial-gradient(
+    ellipse 70% 50% at 50% 0%,
+    rgba(217, 249, 157, 0.28),
+    rgba(236, 253, 245, 0.25) 45%,
+    transparent 75%
+  );
+}
