@@ -51,9 +51,9 @@ export function LandingPage() {
           <div className="grid items-center gap-8 lg:grid-cols-12">
             {/* Left /person.png Illustration */}
             <motion.div
-              initial={{ opacity: 0, x: -18 }}
+              initial={{ opacity: 1, x: -10 }}
               animate={{ opacity: 1, x: 0 }}
-              transition={{ duration: 0.5, ease: SAAS_EASE }}
+              transition={{ duration: 0.4, ease: SAAS_EASE }}
               className="hidden justify-center md:flex lg:col-span-3"
             >
               <img
@@ -145,9 +145,9 @@ export function LandingPage() {
 
           {/* Hero Showcase Window (Remote App Preview Frame) */}
           <motion.div
-            initial={{ opacity: 0, y: 24 }}
+            initial={{ opacity: 1, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.55, delay: 0.15, ease: SAAS_EASE }}
+            transition={{ duration: 0.45, ease: SAAS_EASE }}
             className="mx-auto mt-14 max-w-6xl rounded-2xl border border-zinc-200 bg-white shadow-xl"
           >
             {/* Window Top Chrome */}

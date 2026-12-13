@@ -3,7 +3,7 @@ import type { Transition, Variants } from 'framer-motion'
 export const SAAS_EASE = [0.22, 1, 0.36, 1] as const
 
 export const saasTransition: Transition = {
-  duration: 0.45,
+  duration: 0.35,
   ease: SAAS_EASE,
 }
 
@@ -14,7 +14,7 @@ export const springCardPhysics: Transition = {
 }
 
 export const fadeUpVariants: Variants = {
-  hidden: { opacity: 0, y: 18 },
+  hidden: { opacity: 1, y: 8 },
   visible: {
     opacity: 1,
     y: 0,
@@ -23,17 +23,17 @@ export const fadeUpVariants: Variants = {
 }
 
 export const staggerContainerVariants: Variants = {
-  hidden: { opacity: 0 },
+  hidden: { opacity: 1 },
   visible: {
     opacity: 1,
     transition: {
-      staggerChildren: 0.08,
+      staggerChildren: 0.05,
     },
   },
 }
 
 export const modalSpringVariants: Variants = {
-  hidden: { opacity: 0, scale: 0.92, y: 12 },
+  hidden: { opacity: 0, scale: 0.94, y: 10 },
   visible: {
     opacity: 1,
     scale: 1,
@@ -42,8 +42,8 @@ export const modalSpringVariants: Variants = {
   },
   exit: {
     opacity: 0,
-    scale: 0.94,
-    y: 8,
-    transition: { duration: 0.18, ease: SAAS_EASE },
+    scale: 0.96,
+    y: 6,
+    transition: { duration: 0.16, ease: SAAS_EASE },
   },
 }

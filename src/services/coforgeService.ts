@@ -53,6 +53,7 @@ export interface ICoforgeRepository {
     email: string
     displayName: string
   }): Promise<AuthSession>
+  clearCachedSession(): void
   signOut(): Promise<AuthSession>
   completeBuilderOnboarding(input: BuilderOnboardingInput): Promise<BuilderProfile>
   completeFounderOnboarding(input: FounderOnboardingInput): Promise<FounderProfile>
@@ -218,23 +219,32 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
   }
 
   async getSession(): Promise<AuthSession> {
-    const client = this.getClient()
-    const { data } = await client.auth.getSession()
-    const user = data.session?.user
-    if (!user) {
+    try {
+      const client = this.getClient()
+      const { data, error } = await client.auth.getSession()
+      if (error || !data.session?.user) {
+        this.cachedSession = structuredClone(SIGNED_OUT_SESSION)
+        return this.cachedSession
+      }
+      const user = data.session.user
+
+      return this.syncOAuthSession({
+        userId: user.id,
+        email: user.email ?? '',
+        displayName:
+          (user.user_metadata?.full_name as string | undefined) ??
+          (user.user_metadata?.name as string | undefined) ??
+          user.email?.split('@')[0] ??
+          'Member',
+      })
+    } catch {
       this.cachedSession = structuredClone(SIGNED_OUT_SESSION)
       return this.cachedSession
     }
+  }
 
-    return this.syncOAuthSession({
-      userId: user.id,
-      email: user.email ?? '',
-      displayName:
-        (user.user_metadata?.full_name as string | undefined) ??
-        (user.user_metadata?.name as string | undefined) ??
-        user.email?.split('@')[0] ??
-        'Member',
-    })
+  clearCachedSession(): void {
+    this.cachedSession = structuredClone(SIGNED_OUT_SESSION)
   }
 
   async syncOAuthSession(user: {
@@ -242,35 +252,39 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
     email: string
     displayName: string
   }): Promise<AuthSession> {
-    const client = this.getClient()
+    try {
+      const client = this.getClient()
 
-    const [founderRes, builderRes] = await Promise.all([
-      client.from('founders').select('*').eq('id', user.userId).maybeSingle<FounderRow>(),
-      client.from('builders').select('*').eq('id', user.userId).maybeSingle<BuilderRow>(),
-    ])
+      const [founderRes, builderRes] = await Promise.all([
+        client.from('founders').select('*').eq('id', user.userId).maybeSingle<FounderRow>(),
+        client.from('builders').select('*').eq('id', user.userId).maybeSingle<BuilderRow>(),
+      ])
 
-    if (founderRes.data) {
-      this.cachedSession = {
-        isAuthenticated: true,
-        role: 'founder',
-        userId: founderRes.data.id,
-        displayName: founderRes.data.founder_name,
-        email: founderRes.data.contact.email || user.email,
-        onboardingComplete: true,
+      if (!founderRes.error && founderRes.data) {
+        this.cachedSession = {
+          isAuthenticated: true,
+          role: 'founder',
+          userId: founderRes.data.id,
+          displayName: founderRes.data.founder_name,
+          email: founderRes.data.contact.email || user.email,
+          onboardingComplete: true,
+        }
+        return this.cachedSession
       }
-      return this.cachedSession
-    }
 
-    if (builderRes.data) {
-      this.cachedSession = {
-        isAuthenticated: true,
-        role: 'builder',
-        userId: builderRes.data.id,
-        displayName: builderRes.data.full_name,
-        email: builderRes.data.contact.email || user.email,
-        onboardingComplete: true,
+      if (!builderRes.error && builderRes.data) {
+        this.cachedSession = {
+          isAuthenticated: true,
+          role: 'builder',
+          userId: builderRes.data.id,
+          displayName: builderRes.data.full_name,
+          email: builderRes.data.contact.email || user.email,
+          onboardingComplete: true,
+        }
+        return this.cachedSession
       }
-      return this.cachedSession
+    } catch {
+      // Gracefully continue with un-onboarded authenticated session if tables aren't migrated yet
     }
 
     this.cachedSession = {
@@ -427,81 +441,89 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
     role: UserRole,
     filters: DiscoverFilters,
   ): Promise<Array<FounderProfile | BuilderProfile>> {
-    const client = this.getClient()
-    const { data: userData } = await client.auth.getUser()
-    const actorId = userData.user?.id
+    try {
+      const client = this.getClient()
+      const { data: userData } = await client.auth.getUser()
+      const actorId = userData.user?.id
 
-    const swipedRes = actorId
-      ? await client.from('swipes').select('target_id').eq('actor_id', actorId)
-      : { data: [] as Array<{ target_id: string }> }
+      const swipedRes = actorId
+        ? await client.from('swipes').select('target_id').eq('actor_id', actorId)
+        : { data: [] as Array<{ target_id: string }>, error: null }
 
-    const swipedIds = new Set((swipedRes.data ?? []).map((s) => s.target_id as string))
-    const stackQuery = filters.techStack.trim().toLowerCase()
+      const swipedIds = new Set(
+        (!swipedRes.error && swipedRes.data ? swipedRes.data : []).map(
+          (s) => s.target_id as string,
+        ),
+      )
+      const stackQuery = filters.techStack.trim().toLowerCase()
 
-    if (role === 'builder') {
+      if (role === 'builder') {
+        const { data, error } = await client
+          .from('founders')
+          .select('*')
+          .eq('verification_status', 'verified')
+          .order('created_at', { ascending: false })
+
+        if (error || !data) return []
+
+        return (data as FounderRow[])
+          .map(toFounderProfile)
+          .filter((founder) => {
+            if (founder.id === actorId || swipedIds.has(founder.id)) return false
+            if (filters.stage !== 'All' && founder.stage !== filters.stage) return false
+            if (filters.roleType !== 'All' && !founder.rolesNeeded.includes(filters.roleType)) {
+              return false
+            }
+            if (
+              filters.compensation !== 'All' &&
+              !founder.compensationOffered.includes(filters.compensation)
+            ) {
+              return false
+            }
+            if (
+              stackQuery &&
+              !founder.techStack.some((t) => t.toLowerCase().includes(stackQuery)) &&
+              !founder.startupName.toLowerCase().includes(stackQuery)
+            ) {
+              return false
+            }
+            return true
+          })
+      }
+
       const { data, error } = await client
-        .from('founders')
+        .from('builders')
         .select('*')
         .eq('verification_status', 'verified')
         .order('created_at', { ascending: false })
 
-      if (error) throw new Error(error.message)
+      if (error || !data) return []
 
-      return ((data ?? []) as FounderRow[])
-        .map(toFounderProfile)
-        .filter((founder) => {
-          if (founder.id === actorId || swipedIds.has(founder.id)) return false
-          if (filters.stage !== 'All' && founder.stage !== filters.stage) return false
-          if (filters.roleType !== 'All' && !founder.rolesNeeded.includes(filters.roleType)) {
+      return (data as BuilderRow[])
+        .map(toBuilderProfile)
+        .filter((builder) => {
+          if (builder.id === actorId || swipedIds.has(builder.id)) return false
+          if (filters.roleType !== 'All' && !builder.rolesOpenTo.includes(filters.roleType)) {
             return false
           }
           if (
             filters.compensation !== 'All' &&
-            !founder.compensationOffered.includes(filters.compensation)
+            !builder.compensationPreference.includes(filters.compensation)
           ) {
             return false
           }
           if (
             stackQuery &&
-            !founder.techStack.some((t) => t.toLowerCase().includes(stackQuery)) &&
-            !founder.startupName.toLowerCase().includes(stackQuery)
+            !builder.techStack.some((t) => t.toLowerCase().includes(stackQuery)) &&
+            !builder.fullName.toLowerCase().includes(stackQuery)
           ) {
             return false
           }
           return true
         })
+    } catch {
+      return []
     }
-
-    const { data, error } = await client
-      .from('builders')
-      .select('*')
-      .eq('verification_status', 'verified')
-      .order('created_at', { ascending: false })
-
-    if (error) throw new Error(error.message)
-
-    return ((data ?? []) as BuilderRow[])
-      .map(toBuilderProfile)
-      .filter((builder) => {
-        if (builder.id === actorId || swipedIds.has(builder.id)) return false
-        if (filters.roleType !== 'All' && !builder.rolesOpenTo.includes(filters.roleType)) {
-          return false
-        }
-        if (
-          filters.compensation !== 'All' &&
-          !builder.compensationPreference.includes(filters.compensation)
-        ) {
-          return false
-        }
-        if (
-          stackQuery &&
-          !builder.techStack.some((t) => t.toLowerCase().includes(stackQuery)) &&
-          !builder.fullName.toLowerCase().includes(stackQuery)
-        ) {
-          return false
-        }
-        return true
-      })
   }
 
   async recordSwipe(targetId: string, decision: 'pass' | 'interest'): Promise<SwipeResult> {
@@ -579,28 +601,32 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
   }
 
   async getMatches(): Promise<MatchConnection[]> {
-    const client = this.getClient()
-    const { data, error } = await client
-      .from('matches')
-      .select('*, founder:founders(*), builder:builders(*)')
-      .order('matched_at', { ascending: false })
+    try {
+      const client = this.getClient()
+      const { data, error } = await client
+        .from('matches')
+        .select('*, founder:founders(*), builder:builders(*)')
+        .order('matched_at', { ascending: false })
 
-    if (error) throw new Error(error.message)
+      if (error || !data) return []
 
-    return ((data ?? []) as MatchRow[])
-      .filter((row): row is MatchRow & { founder: FounderRow; builder: BuilderRow } =>
-        Boolean(row.founder && row.builder),
-      )
-      .map((row) => ({
-        id: row.id,
-        founderId: row.founder_id,
-        builderId: row.builder_id,
-        matchedAt: row.matched_at,
-        roleContext: row.role_context,
-        mutualNote: row.mutual_note,
-        founder: toFounderProfile(row.founder),
-        builder: toBuilderProfile(row.builder),
-      }))
+      return (data as MatchRow[])
+        .filter((row): row is MatchRow & { founder: FounderRow; builder: BuilderRow } =>
+          Boolean(row.founder && row.builder),
+        )
+        .map((row) => ({
+          id: row.id,
+          founderId: row.founder_id,
+          builderId: row.builder_id,
+          matchedAt: row.matched_at,
+          roleContext: row.role_context,
+          mutualNote: row.mutual_note,
+          founder: toFounderProfile(row.founder),
+          builder: toBuilderProfile(row.builder),
+        }))
+    } catch {
+      return []
+    }
   }
 
   async submitReport(params: {
@@ -708,6 +734,12 @@ class LocalCoforgeRepository implements ICoforgeRepository {
 
     saveState(state)
     return state.session
+  }
+
+  clearCachedSession(): void {
+    const state = loadState()
+    state.session = structuredClone(SIGNED_OUT_SESSION)
+    saveState(state)
   }
 
   async signOut(): Promise<AuthSession> {

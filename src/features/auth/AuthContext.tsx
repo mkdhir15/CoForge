@@ -3,71 +3,136 @@ import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import { coforgeService } from '../../services/coforgeService'
+import { SIGNED_OUT_SESSION } from '../../services/mockData'
 import type { AuthSession, UserRole } from '../../types'
 import { AuthContext, type OAuthProvider, type OAuthResult } from './authContextStore'
 
 const PENDING_ROLE_KEY = 'coforge_pending_oauth_role'
+const AUTH_INIT_TIMEOUT_MS = 3000
+
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timerId = 0
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => {
+      timerId = window.setTimeout(() => resolve(fallback), ms)
+    }),
+  ]).finally(() => {
+    window.clearTimeout(timerId)
+  })
+}
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [session, setSession] = useState<AuthSession | null>(null)
-  const [isLoading, setIsLoading] = useState(true)
+  const [session, setSession] = useState<AuthSession>(SIGNED_OUT_SESSION)
+  const [isLoading, setIsLoading] = useState<boolean>(isSupabaseConfigured)
   const queryClient = useQueryClient()
 
   const refreshSession = async () => {
-    const current = await coforgeService.getSession()
-    setSession(current)
+    try {
+      const current = await withTimeout(
+        coforgeService.getSession(),
+        AUTH_INIT_TIMEOUT_MS,
+        SIGNED_OUT_SESSION,
+      )
+      setSession(current)
+    } catch {
+      setSession(SIGNED_OUT_SESSION)
+    }
   }
 
   useEffect(() => {
     let mounted = true
 
     const init = async () => {
-      if (supabase) {
-        const { data } = await supabase.auth.getSession()
-        if (data.session?.user && mounted) {
-          const user = data.session.user
-          const synced = await coforgeService.syncOAuthSession({
-            userId: user.id,
-            email: user.email ?? '',
-            displayName:
-              (user.user_metadata?.full_name as string | undefined) ??
-              (user.user_metadata?.name as string | undefined) ??
-              user.email?.split('@')[0] ??
-              'Member',
-          })
-          setSession(synced)
-          setIsLoading(false)
-          return
-        }
-      }
+      try {
+        if (supabase) {
+          const authRes = await withTimeout(
+            supabase.auth.getSession(),
+            AUTH_INIT_TIMEOUT_MS,
+            { data: { session: null }, error: null },
+          )
 
-      const current = await coforgeService.getSession()
-      if (mounted) {
-        setSession(current)
-        setIsLoading(false)
+          const user = authRes.data.session?.user
+          if (user && mounted) {
+            const synced = await withTimeout(
+              coforgeService.syncOAuthSession({
+                userId: user.id,
+                email: user.email ?? '',
+                displayName:
+                  (user.user_metadata?.full_name as string | undefined) ??
+                  (user.user_metadata?.name as string | undefined) ??
+                  user.email?.split('@')[0] ??
+                  'Member',
+              }),
+              AUTH_INIT_TIMEOUT_MS,
+              {
+                isAuthenticated: true,
+                role: null,
+                userId: user.id,
+                displayName:
+                  (user.user_metadata?.full_name as string | undefined) ??
+                  user.email?.split('@')[0] ??
+                  'Member',
+                email: user.email ?? '',
+                onboardingComplete: false,
+              },
+            )
+            if (mounted) setSession(synced)
+            return
+          }
+        }
+
+        const current = await withTimeout(
+          coforgeService.getSession(),
+          AUTH_INIT_TIMEOUT_MS,
+          SIGNED_OUT_SESSION,
+        )
+        if (mounted) setSession(current)
+      } catch {
+        if (mounted) setSession(SIGNED_OUT_SESSION)
+      } finally {
+        if (mounted) setIsLoading(false)
       }
     }
 
     void init()
 
     const subscription = supabase?.auth.onAuthStateChange(async (_event, sbSession) => {
-      if (sbSession?.user) {
-        const user = sbSession.user
-        const synced = await coforgeService.syncOAuthSession({
-          userId: user.id,
-          email: user.email ?? '',
-          displayName:
-            (user.user_metadata?.full_name as string | undefined) ??
-            (user.user_metadata?.name as string | undefined) ??
-            user.email?.split('@')[0] ??
-            'Member',
-        })
-        setSession(synced)
-      } else {
-        const signedOut = await coforgeService.signOut()
-        setSession(signedOut)
+      try {
+        if (sbSession?.user) {
+          const user = sbSession.user
+          const synced = await withTimeout(
+            coforgeService.syncOAuthSession({
+              userId: user.id,
+              email: user.email ?? '',
+              displayName:
+                (user.user_metadata?.full_name as string | undefined) ??
+                (user.user_metadata?.name as string | undefined) ??
+                user.email?.split('@')[0] ??
+                'Member',
+            }),
+            AUTH_INIT_TIMEOUT_MS,
+            {
+              isAuthenticated: true,
+              role: null,
+              userId: user.id,
+              displayName:
+                (user.user_metadata?.full_name as string | undefined) ??
+                user.email?.split('@')[0] ??
+                'Member',
+              email: user.email ?? '',
+              onboardingComplete: false,
+            },
+          )
+          if (mounted) setSession(synced)
+        } else {
+          coforgeService.clearCachedSession()
+          if (mounted) setSession(SIGNED_OUT_SESSION)
+        }
+        await queryClient.invalidateQueries()
+      } catch {
+        if (mounted) setSession(SIGNED_OUT_SESSION)
       }
-      await queryClient.invalidateQueries()
     })
 
     return () => {
@@ -115,13 +180,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const signOut = async () => {
-    if (supabase) {
-      await supabase.auth.signOut()
+    try {
+      const updated = await coforgeService.signOut()
+      setSession(updated)
+      await queryClient.invalidateQueries()
+      toast.info('Signed out successfully')
+    } catch {
+      coforgeService.clearCachedSession()
+      setSession(SIGNED_OUT_SESSION)
     }
-    const updated = await coforgeService.signOut()
-    setSession(updated)
-    await queryClient.invalidateQueries()
-    toast.info('Signed out successfully')
   }
 
   return (

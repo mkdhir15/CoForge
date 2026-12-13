@@ -8,8 +8,18 @@ const supabaseKey =
 /**
  * Live Supabase client configured via VITE_SUPABASE_URL and
  * VITE_SUPABASE_PUBLISHABLE_KEY (with fallback to VITE_SUPABASE_ANON_KEY).
+ * Uses a direct passthrough lock to avoid navigator.locks multi-tab contention.
  */
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseKey)
 
 export const supabase: SupabaseClient | null =
-  supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null
+  supabaseUrl && supabaseKey
+    ? createClient(supabaseUrl, supabaseKey, {
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true,
+          lock: async (_name, _acquireTimeout, fn) => await fn(),
+        },
+      })
+    : null
