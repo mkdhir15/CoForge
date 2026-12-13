@@ -18,7 +18,7 @@ export function MutualMatchModal({ match, onClose }: MutualMatchModalProps) {
     <Modal
       open={Boolean(match)}
       onClose={onClose}
-      title="Mutual Match Unlocked!"
+      title="Mutual Match! Contact Unlocked"
       subtitle="Both sides opted in. Direct contact channels are now unlocked."
     >
       <div className="space-y-5">

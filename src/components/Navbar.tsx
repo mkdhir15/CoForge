@@ -8,7 +8,7 @@ import {
   LogIn,
   LogOut,
   Menu,
-  UserPlus,
+  UserCircle2,
   X,
 } from 'lucide-react'
 import { useAuth } from '../features/auth/authContextStore'
@@ -17,7 +17,7 @@ import { cn } from '../lib/utils'
 const navItems = [
   { to: '/discover', label: 'Discover', icon: Compass },
   { to: '/matches', label: 'Matches', icon: HeartHandshake },
-  { to: '/onboarding', label: 'Profile', icon: UserPlus },
+  { to: '/profile', label: 'Profile', icon: UserCircle2 },
 ]
 
 export function Navbar() {
@@ -30,7 +30,7 @@ export function Navbar() {
   return (
     <header className="sticky top-0 z-40 border-b border-zinc-200 bg-white/95 backdrop-blur-md">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-4 px-4 sm:px-6">
-        {/* Left Brand (cleanly aligned, zero clipping/overlap) */}
+        {/* Left Brand */}
         <Link to="/" className="group flex shrink-0 items-center gap-2.5">
           <img
             src="/logo.png"
@@ -63,11 +63,14 @@ export function Navbar() {
           ))}
         </nav>
 
-        {/* Right Auth Actions (No Demo Switcher, No Fake Profile Pill) */}
+        {/* Right Auth Actions */}
         <div className="hidden shrink-0 items-center gap-2.5 md:flex">
           {isAuthenticated && session ? (
             <>
-              <div className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-[#F8FAFC] px-3.5 py-1.5 text-xs font-semibold text-zinc-900">
+              <Link
+                to="/profile"
+                className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-[#F8FAFC] px-3.5 py-1.5 text-xs font-semibold text-zinc-900 hover:bg-zinc-100"
+              >
                 {session.role === 'founder' ? (
                   <Briefcase className="h-3.5 w-3.5 text-indigo-600" />
                 ) : (
@@ -79,7 +82,7 @@ export function Navbar() {
                     {session.role}
                   </span>
                 )}
-              </div>
+              </Link>
 
               <button
                 type="button"
@@ -96,17 +99,17 @@ export function Navbar() {
           ) : (
             <div className="flex items-center gap-2">
               <Link
-                to="/auth"
+                to="/auth?mode=signin"
                 className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-white px-4 py-2 text-xs font-semibold text-zinc-900 transition hover:bg-zinc-50"
               >
                 <LogIn className="h-3.5 w-3.5" />
                 <span>Sign In</span>
               </Link>
               <Link
-                to="/auth"
+                to="/auth?mode=signup"
                 className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-zinc-800"
               >
-                <span>Get Started</span>
+                <span>Create Account</span>
               </Link>
             </div>
           )}
@@ -126,29 +129,8 @@ export function Navbar() {
       {/* Mobile Dropdown */}
       {mobileOpen && (
         <div className="border-t border-zinc-200 bg-white px-4 py-4 md:hidden">
-          <div className="grid grid-cols-3 gap-2">
-            {navItems.map(({ to, label, icon: Icon }) => (
-              <NavLink
-                key={to}
-                to={to}
-                onClick={() => setMobileOpen(false)}
-                className={({ isActive }) =>
-                  cn(
-                    'flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold',
-                    isActive
-                      ? 'border-zinc-900 bg-zinc-900 text-white'
-                      : 'border-zinc-200 bg-[#FAFAFA] text-zinc-700',
-                  )
-                }
-              >
-                <Icon className="h-3.5 w-3.5" />
-                <span>{label}</span>
-              </NavLink>
-            ))}
-          </div>
-
           {isAuthenticated && session ? (
-            <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-[#F8FAFC] px-3 py-2 text-xs">
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-zinc-200 bg-[#F8FAFC] px-3 py-2.5 text-xs">
               <span className="font-semibold text-zinc-900">
                 {session.displayName} {session.role ? `(${session.role})` : ''}
               </span>
@@ -165,14 +147,22 @@ export function Navbar() {
               </button>
             </div>
           ) : (
-            <Link
-              to="/auth"
-              onClick={() => setMobileOpen(false)}
-              className="mt-3 flex w-full items-center justify-center gap-2 rounded-full bg-zinc-900 py-2.5 text-xs font-semibold text-white"
-            >
-              <LogIn className="h-3.5 w-3.5" />
-              <span>Sign In with Google or GitHub</span>
-            </Link>
+            <div className="grid grid-cols-2 gap-2">
+              <Link
+                to="/auth?mode=signin"
+                onClick={() => setMobileOpen(false)}
+                className="flex items-center justify-center gap-1.5 rounded-full border border-zinc-200 bg-white py-2.5 text-xs font-semibold text-zinc-900"
+              >
+                <span>Sign In</span>
+              </Link>
+              <Link
+                to="/auth?mode=signup"
+                onClick={() => setMobileOpen(false)}
+                className="flex items-center justify-center gap-1.5 rounded-full bg-zinc-900 py-2.5 text-xs font-semibold text-white"
+              >
+                <span>Create Account</span>
+              </Link>
+            </div>
           )}
         </div>
       )}

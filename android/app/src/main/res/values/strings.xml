@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">CoForge</string>
+    <string name="title_activity_main">CoForge</string>
+    <string name="package_name">io.supabase.coforge</string>
+    <string name="custom_url_scheme">io.supabase.coforge</string>
+</resources>

@@ -10,6 +10,7 @@ import { DiscoverPage } from './features/discover/DiscoverPage'
 import { LandingPage } from './features/landing/LandingPage'
 import { MatchesPage } from './features/matches/MatchesPage'
 import { OnboardingPage } from './features/onboarding/OnboardingPage'
+import { ProfilePage } from './features/profile/ProfilePage'
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -71,6 +72,14 @@ export function App() {
                   element={
                     <ProtectedRoute>
                       <OnboardingPage />
+                    </ProtectedRoute>
+                  }
+                />
+                <Route
+                  path="/profile"
+                  element={
+                    <ProtectedRoute>
+                      <ProfilePage />
                     </ProtectedRoute>
                   }
                 />

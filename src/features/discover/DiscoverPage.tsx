@@ -14,9 +14,11 @@ import { ReportModal } from './ReportModal'
 
 const INITIAL_FILTERS: DiscoverFilters = {
   stage: 'All',
+  commitment: 'All',
   roleType: 'All',
   techStack: '',
   compensation: 'All',
+  verifiedOnly: true,
 }
 
 export function DiscoverPage() {
@@ -48,12 +50,15 @@ export function DiscoverPage() {
       if (result.newMatch) {
         setCelebrationMatch(result.newMatch)
       } else if (variables.decision === 'interest') {
-        toast.success('Interest sent!', {
+        toast.success('Invite sent!', {
           description: 'If they reciprocate, direct contact channels unlock automatically.',
         })
       } else {
         toast('Passed — moving to next profile')
       }
+    },
+    onError: (err) => {
+      toast.error(err instanceof Error ? err.message : 'Unable to record decision.')
     },
   })
 

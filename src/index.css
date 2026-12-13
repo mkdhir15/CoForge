@@ -27,6 +27,9 @@
     background-color: #FFFFFF;
     color: #111827;
     overflow-x: hidden;
+    padding-top: env(safe-area-inset-top);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
   }
 
   /* Clean minimal daylight scrollbars */
@@ -47,6 +50,10 @@
   ::-webkit-scrollbar-thumb:hover {
     background: #A1A1AA;
   }
+}
+
+.safe-bottom-nav {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
 .daylight-card-shadow {

@@ -2,6 +2,7 @@ import { isSupabaseConfigured, supabase } from '../lib/supabase'
 import { getInitials } from '../lib/utils'
 import type {
   AuthSession,
+  BuilderCommitment,
   BuilderOnboardingInput,
   BuilderProfile,
   CommitmentType,
@@ -11,6 +12,8 @@ import type {
   FounderOnboardingInput,
   FounderProfile,
   MatchConnection,
+  MatchOutcome,
+  ModerationAction,
   ProofOfWork,
   ReportReason,
   RoleNeeded,
@@ -30,7 +33,7 @@ import {
   SIGNED_OUT_SESSION,
 } from './mockData'
 
-const STORAGE_KEY = 'coforge_app_state_v2'
+const STORAGE_KEY = 'coforge_app_state_v3'
 
 interface AppDatabaseState {
   session: AuthSession
@@ -55,19 +58,22 @@ export interface ICoforgeRepository {
   }): Promise<AuthSession>
   clearCachedSession(): void
   signOut(): Promise<AuthSession>
+  getMyProfile(): Promise<FounderProfile | BuilderProfile | null>
   completeBuilderOnboarding(input: BuilderOnboardingInput): Promise<BuilderProfile>
   completeFounderOnboarding(input: FounderOnboardingInput): Promise<FounderProfile>
+  resubmitVerification(appealNote: string): Promise<void>
   getDiscoverFeed(
     role: UserRole,
     filters: DiscoverFilters,
   ): Promise<Array<FounderProfile | BuilderProfile>>
   recordSwipe(targetId: string, decision: 'pass' | 'interest'): Promise<SwipeResult>
   getMatches(): Promise<MatchConnection[]>
+  updateMatchOutcome(matchId: string, outcome: MatchOutcome): Promise<MatchConnection | null>
   submitReport(params: {
     targetId: string
     targetName: string
     targetRole: UserRole
-    reason: ReportReason
+    reportCategory: ReportReason
     details: string
   }): Promise<SafetyReport>
 }
@@ -87,12 +93,12 @@ interface FounderRow {
   compensation_offered: CompensationType[]
   compensation_details: string
   commitment: CommitmentType
-  domain_or_cin_proof: string
+  startup_domain_or_linkedin: string
   website_url: string | null
-  zero_fee_pledged: boolean
+  zero_fee_pledge_accepted: boolean
   verification_status: VerificationStatus
+  verification_notes: string | null
   flag_count: number
-  contact: ContactChannels
   created_at: string
 }
 
@@ -105,13 +111,24 @@ interface BuilderRow {
   location: string
   tech_stack: string[]
   roles_open_to: RoleNeeded[]
-  commitment: CommitmentType
+  commitment_preference: BuilderCommitment
   compensation_preference: CompensationType[]
+  proof_of_work_url: string
+  resume_url: string | null
   proof_of_work: ProofOfWork
   verification_status: VerificationStatus
+  verification_notes: string | null
   flag_count: number
-  contact: ContactChannels
   created_at: string
+}
+
+interface PrivateContactRow {
+  user_id: string
+  email: string
+  linkedin_url: string
+  github_url: string | null
+  resume_url: string | null
+  whatsapp: string | null
 }
 
 interface MatchRow {
@@ -121,11 +138,28 @@ interface MatchRow {
   matched_at: string
   role_context: RoleNeeded
   mutual_note: string
+  contact_unlocked: boolean
+  checkin_48h_sent: boolean
+  match_outcome: MatchOutcome
   founder: FounderRow | null
   builder: BuilderRow | null
 }
 
-function toFounderProfile(row: FounderRow): FounderProfile {
+function toContactChannels(row: PrivateContactRow | undefined): ContactChannels | undefined {
+  if (!row) return undefined
+  return {
+    email: row.email,
+    linkedinUrl: row.linkedin_url,
+    githubUrl: row.github_url ?? undefined,
+    resumeUrl: row.resume_url ?? undefined,
+    whatsapp: row.whatsapp ?? undefined,
+  }
+}
+
+function toFounderProfile(
+  row: FounderRow,
+  contact?: ContactChannels,
+): FounderProfile {
   return {
     id: row.id,
     role: 'founder',
@@ -142,17 +176,21 @@ function toFounderProfile(row: FounderRow): FounderProfile {
     compensationOffered: row.compensation_offered,
     compensationDetails: row.compensation_details,
     commitment: row.commitment,
-    domainOrCinProof: row.domain_or_cin_proof,
+    startupDomainOrLinkedin: row.startup_domain_or_linkedin,
     websiteUrl: row.website_url ?? undefined,
-    zeroFeePledged: row.zero_fee_pledged,
+    zeroFeePledgeAccepted: row.zero_fee_pledge_accepted,
     verificationStatus: row.verification_status,
+    verificationNotes: row.verification_notes ?? undefined,
     flagCount: row.flag_count,
-    contact: row.contact,
+    contact,
     createdAt: row.created_at,
   }
 }
 
-function toBuilderProfile(row: BuilderRow): BuilderProfile {
+function toBuilderProfile(
+  row: BuilderRow,
+  contact?: ContactChannels,
+): BuilderProfile {
   return {
     id: row.id,
     role: 'builder',
@@ -163,14 +201,23 @@ function toBuilderProfile(row: BuilderRow): BuilderProfile {
     location: row.location,
     techStack: row.tech_stack,
     rolesOpenTo: row.roles_open_to,
-    commitment: row.commitment,
+    commitmentPreference: row.commitment_preference,
     compensationPreference: row.compensation_preference,
+    proofOfWorkUrl: row.proof_of_work_url,
+    resumeUrl: row.resume_url ?? undefined,
     proofOfWork: row.proof_of_work,
     verificationStatus: row.verification_status,
+    verificationNotes: row.verification_notes ?? undefined,
     flagCount: row.flag_count,
-    contact: row.contact,
+    contact,
     createdAt: row.created_at,
   }
+}
+
+function stripContactForDiscovery<T extends FounderProfile | BuilderProfile>(profile: T): T {
+  const clone = structuredClone(profile)
+  delete clone.contact
+  return clone
 }
 
 function createInitialState(): AppDatabaseState {
@@ -206,7 +253,7 @@ function saveState(state: AppDatabaseState): void {
   }
 }
 
-const delay = (ms = 90) => new Promise((resolve) => window.setTimeout(resolve, ms))
+const delay = (ms = 80) => new Promise((resolve) => window.setTimeout(resolve, ms))
 
 class SupabaseCoforgeRepository implements ICoforgeRepository {
   private cachedSession: AuthSession = structuredClone(SIGNED_OUT_SESSION)
@@ -266,8 +313,9 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
           role: 'founder',
           userId: founderRes.data.id,
           displayName: founderRes.data.founder_name,
-          email: founderRes.data.contact.email || user.email,
+          email: user.email,
           onboardingComplete: true,
+          verificationStatus: founderRes.data.verification_status,
         }
         return this.cachedSession
       }
@@ -278,13 +326,14 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
           role: 'builder',
           userId: builderRes.data.id,
           displayName: builderRes.data.full_name,
-          email: builderRes.data.contact.email || user.email,
+          email: user.email,
           onboardingComplete: true,
+          verificationStatus: builderRes.data.verification_status,
         }
         return this.cachedSession
       }
     } catch {
-      // Gracefully continue with un-onboarded authenticated session if tables aren't migrated yet
+      // Gracefully continue with un-onboarded authenticated session
     }
 
     this.cachedSession = {
@@ -294,6 +343,7 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
       displayName: user.displayName,
       email: user.email,
       onboardingComplete: false,
+      verificationStatus: null,
     }
     return this.cachedSession
   }
@@ -303,6 +353,32 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
     await client.auth.signOut()
     this.cachedSession = structuredClone(SIGNED_OUT_SESSION)
     return this.cachedSession
+  }
+
+  async getMyProfile(): Promise<FounderProfile | BuilderProfile | null> {
+    try {
+      const client = this.getClient()
+      const { data: userData } = await client.auth.getUser()
+      const userId = userData.user?.id
+      if (!userId) return null
+
+      const [founderRes, builderRes, contactRes] = await Promise.all([
+        client.from('founders').select('*').eq('id', userId).maybeSingle<FounderRow>(),
+        client.from('builders').select('*').eq('id', userId).maybeSingle<BuilderRow>(),
+        client
+          .from('private_contacts')
+          .select('*')
+          .eq('user_id', userId)
+          .maybeSingle<PrivateContactRow>(),
+      ])
+
+      const contact = toContactChannels(contactRes.data ?? undefined)
+      if (founderRes.data) return toFounderProfile(founderRes.data, contact)
+      if (builderRes.data) return toBuilderProfile(builderRes.data, contact)
+      return null
+    } catch {
+      return null
+    }
   }
 
   async completeBuilderOnboarding(input: BuilderOnboardingInput): Promise<BuilderProfile> {
@@ -323,8 +399,10 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
       location: input.location.trim(),
       tech_stack: input.techStack,
       roles_open_to: input.rolesOpenTo,
-      commitment: input.commitment,
+      commitment_preference: input.commitmentPreference,
       compensation_preference: input.compensationPreference,
+      proof_of_work_url: input.proofOfWorkUrl.trim(),
+      resume_url: input.resumeUrl.trim(),
       proof_of_work: {
         githubUsername: cleanGh,
         githubVerified: true,
@@ -339,7 +417,7 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
           },
         ],
         liveDemoUrls: [
-          { label: 'Primary Live Project', url: input.liveProjectUrl.trim() },
+          { label: 'Primary Live Project', url: input.proofOfWorkUrl.trim() },
           ...(input.portfolioUrl?.trim()
             ? [{ label: 'Portfolio', url: input.portfolioUrl.trim() }]
             : []),
@@ -349,33 +427,45 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
       } satisfies ProofOfWork,
       verification_status: 'verified' as const,
       flag_count: 0,
-      contact: {
-        email: input.email.trim(),
-        linkedinUrl: input.linkedinUrl.trim(),
-        githubUrl: `https://github.com/${cleanGh}`,
-        resumeUrl: input.resumeUrl.trim(),
-        whatsapp: input.whatsapp?.trim() || undefined,
-      } satisfies ContactChannels,
     }
 
-    const { data, error } = await client
-      .from('builders')
-      .upsert(rowPayload, { onConflict: 'id' })
-      .select('*')
-      .single<BuilderRow>()
+    const contactPayload = {
+      user_id: userId,
+      email: input.email.trim(),
+      linkedin_url: input.linkedinUrl.trim(),
+      github_url: `https://github.com/${cleanGh}`,
+      resume_url: input.resumeUrl.trim(),
+      whatsapp: input.whatsapp?.trim() || null,
+    }
+
+    const [{ data, error }, { error: contactError }] = await Promise.all([
+      client.from('builders').upsert(rowPayload, { onConflict: 'id' }).select('*').single<BuilderRow>(),
+      client.from('private_contacts').upsert(contactPayload, { onConflict: 'user_id' }),
+    ])
 
     if (error || !data) {
       throw new Error(error?.message ?? 'Failed to save builder profile.')
     }
+    if (contactError) {
+      throw new Error(contactError.message)
+    }
 
-    const profile = toBuilderProfile(data)
+    const profile = toBuilderProfile(data, {
+      email: contactPayload.email,
+      linkedinUrl: contactPayload.linkedin_url,
+      githubUrl: contactPayload.github_url,
+      resumeUrl: contactPayload.resume_url,
+      whatsapp: contactPayload.whatsapp ?? undefined,
+    })
+
     this.cachedSession = {
       isAuthenticated: true,
       role: 'builder',
       userId: profile.id,
       displayName: profile.fullName,
-      email: profile.contact.email,
+      email: contactPayload.email,
       onboardingComplete: true,
+      verificationStatus: profile.verificationStatus,
     }
     return profile
   }
@@ -403,38 +493,73 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
       compensation_offered: input.compensationOffered,
       compensation_details: input.compensationDetails.trim(),
       commitment: input.commitment,
-      domain_or_cin_proof: input.domainOrCinProof.trim(),
+      startup_domain_or_linkedin: input.startupDomainOrLinkedin.trim(),
       website_url: input.websiteUrl?.trim() || null,
-      zero_fee_pledged: input.zeroFeePledged,
+      zero_fee_pledge_accepted: input.zeroFeePledgeAccepted,
       verification_status: 'verified' as const,
       flag_count: 0,
-      contact: {
-        email: input.email.trim(),
-        linkedinUrl: input.linkedinUrl.trim(),
-        whatsapp: input.whatsapp?.trim() || undefined,
-      } satisfies ContactChannels,
     }
 
-    const { data, error } = await client
-      .from('founders')
-      .upsert(rowPayload, { onConflict: 'id' })
-      .select('*')
-      .single<FounderRow>()
+    const contactPayload = {
+      user_id: userId,
+      email: input.email.trim(),
+      linkedin_url: input.linkedinUrl.trim(),
+      github_url: null,
+      resume_url: null,
+      whatsapp: input.whatsapp?.trim() || null,
+    }
+
+    const [{ data, error }, { error: contactError }] = await Promise.all([
+      client.from('founders').upsert(rowPayload, { onConflict: 'id' }).select('*').single<FounderRow>(),
+      client.from('private_contacts').upsert(contactPayload, { onConflict: 'user_id' }),
+    ])
 
     if (error || !data) {
       throw new Error(error?.message ?? 'Failed to save startup profile.')
     }
+    if (contactError) {
+      throw new Error(contactError.message)
+    }
 
-    const profile = toFounderProfile(data)
+    const profile = toFounderProfile(data, {
+      email: contactPayload.email,
+      linkedinUrl: contactPayload.linkedin_url,
+      whatsapp: contactPayload.whatsapp ?? undefined,
+    })
+
     this.cachedSession = {
       isAuthenticated: true,
       role: 'founder',
       userId: profile.id,
       displayName: profile.founderName,
-      email: profile.contact.email,
+      email: contactPayload.email,
       onboardingComplete: true,
+      verificationStatus: profile.verificationStatus,
     }
     return profile
+  }
+
+  async resubmitVerification(appealNote: string): Promise<void> {
+    const client = this.getClient()
+    const session = this.cachedSession.isAuthenticated
+      ? this.cachedSession
+      : await this.getSession()
+
+    if (!session.userId || !session.role) {
+      throw new Error('Sign in and complete onboarding first.')
+    }
+
+    const table = session.role === 'founder' ? 'founders' : 'builders'
+    const { error } = await client
+      .from(table)
+      .update({
+        verification_status: 'pending',
+        verification_notes: appealNote.trim() || 'Resubmitted for verification review.',
+      })
+      .eq('id', session.userId)
+
+    if (error) throw new Error(error.message)
+    this.cachedSession = { ...session, verificationStatus: 'pending' }
   }
 
   async getDiscoverFeed(
@@ -458,32 +583,32 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
       const stackQuery = filters.techStack.trim().toLowerCase()
 
       if (role === 'builder') {
-        const { data, error } = await client
-          .from('founders')
-          .select('*')
-          .eq('verification_status', 'verified')
-          .order('created_at', { ascending: false })
+        let query = client.from('founders').select('*').order('created_at', { ascending: false })
+        if (filters.verifiedOnly) {
+          query = query.eq('verification_status', 'verified')
+        }
+        if (filters.stage !== 'All') {
+          query = query.eq('stage', filters.stage)
+        }
+        if (filters.roleType !== 'All') {
+          query = query.contains('roles_needed', [filters.roleType])
+        }
+        if (filters.compensation !== 'All') {
+          query = query.contains('compensation_offered', [filters.compensation])
+        }
 
+        const { data, error } = await query
         if (error || !data) return []
 
         return (data as FounderRow[])
-          .map(toFounderProfile)
+          .map((row) => toFounderProfile(row))
           .filter((founder) => {
             if (founder.id === actorId || swipedIds.has(founder.id)) return false
-            if (filters.stage !== 'All' && founder.stage !== filters.stage) return false
-            if (filters.roleType !== 'All' && !founder.rolesNeeded.includes(filters.roleType)) {
-              return false
-            }
-            if (
-              filters.compensation !== 'All' &&
-              !founder.compensationOffered.includes(filters.compensation)
-            ) {
-              return false
-            }
             if (
               stackQuery &&
               !founder.techStack.some((t) => t.toLowerCase().includes(stackQuery)) &&
-              !founder.startupName.toLowerCase().includes(stackQuery)
+              !founder.startupName.toLowerCase().includes(stackQuery) &&
+              !founder.startupDomainOrLinkedin.toLowerCase().includes(stackQuery)
             ) {
               return false
             }
@@ -491,31 +616,32 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
           })
       }
 
-      const { data, error } = await client
-        .from('builders')
-        .select('*')
-        .eq('verification_status', 'verified')
-        .order('created_at', { ascending: false })
+      let query = client.from('builders').select('*').order('created_at', { ascending: false })
+      if (filters.verifiedOnly) {
+        query = query.eq('verification_status', 'verified')
+      }
+      if (filters.commitment !== 'All') {
+        query = query.eq('commitment_preference', filters.commitment)
+      }
+      if (filters.roleType !== 'All') {
+        query = query.contains('roles_open_to', [filters.roleType])
+      }
+      if (filters.compensation !== 'All') {
+        query = query.contains('compensation_preference', [filters.compensation])
+      }
 
+      const { data, error } = await query
       if (error || !data) return []
 
       return (data as BuilderRow[])
-        .map(toBuilderProfile)
+        .map((row) => toBuilderProfile(row))
         .filter((builder) => {
           if (builder.id === actorId || swipedIds.has(builder.id)) return false
-          if (filters.roleType !== 'All' && !builder.rolesOpenTo.includes(filters.roleType)) {
-            return false
-          }
-          if (
-            filters.compensation !== 'All' &&
-            !builder.compensationPreference.includes(filters.compensation)
-          ) {
-            return false
-          }
           if (
             stackQuery &&
             !builder.techStack.some((t) => t.toLowerCase().includes(stackQuery)) &&
-            !builder.fullName.toLowerCase().includes(stackQuery)
+            !builder.fullName.toLowerCase().includes(stackQuery) &&
+            !builder.headline.toLowerCase().includes(stackQuery)
           ) {
             return false
           }
@@ -574,6 +700,17 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
         .maybeSingle<MatchRow>()
 
       if (matchRow?.founder && matchRow?.builder) {
+        const { data: contactRows } = await client
+          .from('private_contacts')
+          .select('*')
+          .in('user_id', [matchRow.founder_id, matchRow.builder_id])
+
+        const contactsMap = new Map<string, ContactChannels>()
+        for (const cRow of (contactRows ?? []) as PrivateContactRow[]) {
+          const parsed = toContactChannels(cRow)
+          if (parsed) contactsMap.set(cRow.user_id, parsed)
+        }
+
         newMatch = {
           id: matchRow.id,
           founderId: matchRow.founder_id,
@@ -581,8 +718,11 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
           matchedAt: matchRow.matched_at,
           roleContext: matchRow.role_context,
           mutualNote: matchRow.mutual_note,
-          founder: toFounderProfile(matchRow.founder),
-          builder: toBuilderProfile(matchRow.builder),
+          contactUnlocked: matchRow.contact_unlocked,
+          checkin48hSent: matchRow.checkin_48h_sent,
+          matchOutcome: matchRow.match_outcome,
+          founder: toFounderProfile(matchRow.founder, contactsMap.get(matchRow.founder_id)),
+          builder: toBuilderProfile(matchRow.builder, contactsMap.get(matchRow.builder_id)),
         }
       }
     }
@@ -610,22 +750,83 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
 
       if (error || !data) return []
 
-      return (data as MatchRow[])
-        .filter((row): row is MatchRow & { founder: FounderRow; builder: BuilderRow } =>
+      const validRows = (data as MatchRow[]).filter(
+        (row): row is MatchRow & { founder: FounderRow; builder: BuilderRow } =>
           Boolean(row.founder && row.builder),
-        )
-        .map((row) => ({
-          id: row.id,
-          founderId: row.founder_id,
-          builderId: row.builder_id,
-          matchedAt: row.matched_at,
-          roleContext: row.role_context,
-          mutualNote: row.mutual_note,
-          founder: toFounderProfile(row.founder),
-          builder: toBuilderProfile(row.builder),
-        }))
+      )
+
+      const userIds = Array.from(
+        new Set(validRows.flatMap((r) => [r.founder_id, r.builder_id])),
+      )
+
+      const contactsMap = new Map<string, ContactChannels>()
+      if (userIds.length > 0) {
+        const { data: contactRows } = await client
+          .from('private_contacts')
+          .select('*')
+          .in('user_id', userIds)
+        for (const cRow of (contactRows ?? []) as PrivateContactRow[]) {
+          const parsed = toContactChannels(cRow)
+          if (parsed) contactsMap.set(cRow.user_id, parsed)
+        }
+      }
+
+      return validRows.map((row) => ({
+        id: row.id,
+        founderId: row.founder_id,
+        builderId: row.builder_id,
+        matchedAt: row.matched_at,
+        roleContext: row.role_context,
+        mutualNote: row.mutual_note,
+        contactUnlocked: row.contact_unlocked,
+        checkin48hSent: row.checkin_48h_sent,
+        matchOutcome: row.match_outcome,
+        founder: toFounderProfile(row.founder, contactsMap.get(row.founder_id)),
+        builder: toBuilderProfile(row.builder, contactsMap.get(row.builder_id)),
+      }))
     } catch {
       return []
+    }
+  }
+
+  async updateMatchOutcome(
+    matchId: string,
+    outcome: MatchOutcome,
+  ): Promise<MatchConnection | null> {
+    const client = this.getClient()
+    const { data, error } = await client
+      .from('matches')
+      .update({ match_outcome: outcome, checkin_48h_sent: true })
+      .eq('id', matchId)
+      .select('*, founder:founders(*), builder:builders(*)')
+      .maybeSingle<MatchRow>()
+
+    if (error) throw new Error(error.message)
+    if (!data?.founder || !data?.builder) return null
+
+    const { data: contactRows } = await client
+      .from('private_contacts')
+      .select('*')
+      .in('user_id', [data.founder_id, data.builder_id])
+
+    const contactsMap = new Map<string, ContactChannels>()
+    for (const cRow of (contactRows ?? []) as PrivateContactRow[]) {
+      const parsed = toContactChannels(cRow)
+      if (parsed) contactsMap.set(cRow.user_id, parsed)
+    }
+
+    return {
+      id: data.id,
+      founderId: data.founder_id,
+      builderId: data.builder_id,
+      matchedAt: data.matched_at,
+      roleContext: data.role_context,
+      mutualNote: data.mutual_note,
+      contactUnlocked: data.contact_unlocked,
+      checkin48hSent: data.checkin_48h_sent,
+      matchOutcome: data.match_outcome,
+      founder: toFounderProfile(data.founder, contactsMap.get(data.founder_id)),
+      builder: toBuilderProfile(data.builder, contactsMap.get(data.builder_id)),
     }
   }
 
@@ -633,7 +834,7 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
     targetId: string
     targetName: string
     targetRole: UserRole
-    reason: ReportReason
+    reportCategory: ReportReason
     details: string
   }): Promise<SafetyReport> {
     const client = this.getClient()
@@ -649,8 +850,9 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
         target_role: params.targetRole,
         reported_by: session.userId,
         reported_by_role: session.role ?? 'builder',
-        reason: params.reason,
+        report_category: params.reportCategory,
         details: params.details.trim(),
+        moderation_action: 'none',
       })
       .select('*')
       .single<{
@@ -659,9 +861,10 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
         target_name: string
         target_role: UserRole
         reported_by_role: UserRole
-        reason: ReportReason
+        report_category: ReportReason
         details: string
         status: 'open' | 'resolved' | 'dismissed'
+        moderation_action: ModerationAction
         created_at: string
       }>()
 
@@ -675,9 +878,10 @@ class SupabaseCoforgeRepository implements ICoforgeRepository {
       targetName: data.target_name,
       targetRole: data.target_role,
       reportedByRole: data.reported_by_role,
-      reason: data.reason,
+      reportCategory: data.report_category,
       details: data.details,
       status: data.status,
+      moderationAction: data.moderation_action,
       createdAt: data.created_at,
     }
   }
@@ -697,10 +901,10 @@ class LocalCoforgeRepository implements ICoforgeRepository {
     await delay(40)
     const state = loadState()
     const matchingFounder = state.founders.find(
-      (f) => f.id === user.userId || f.contact.email.toLowerCase() === user.email.toLowerCase(),
+      (f) => f.id === user.userId || f.contact?.email.toLowerCase() === user.email.toLowerCase(),
     )
     const matchingBuilder = state.builders.find(
-      (b) => b.id === user.userId || b.contact.email.toLowerCase() === user.email.toLowerCase(),
+      (b) => b.id === user.userId || b.contact?.email.toLowerCase() === user.email.toLowerCase(),
     )
 
     if (matchingFounder) {
@@ -709,8 +913,9 @@ class LocalCoforgeRepository implements ICoforgeRepository {
         role: 'founder',
         userId: matchingFounder.id,
         displayName: matchingFounder.founderName,
-        email: matchingFounder.contact.email,
+        email: matchingFounder.contact?.email ?? user.email,
         onboardingComplete: true,
+        verificationStatus: matchingFounder.verificationStatus,
       }
     } else if (matchingBuilder) {
       state.session = {
@@ -718,8 +923,9 @@ class LocalCoforgeRepository implements ICoforgeRepository {
         role: 'builder',
         userId: matchingBuilder.id,
         displayName: matchingBuilder.fullName,
-        email: matchingBuilder.contact.email,
+        email: matchingBuilder.contact?.email ?? user.email,
         onboardingComplete: true,
+        verificationStatus: matchingBuilder.verificationStatus,
       }
     } else {
       state.session = {
@@ -729,6 +935,7 @@ class LocalCoforgeRepository implements ICoforgeRepository {
         displayName: user.displayName,
         email: user.email,
         onboardingComplete: false,
+        verificationStatus: null,
       }
     }
 
@@ -750,8 +957,19 @@ class LocalCoforgeRepository implements ICoforgeRepository {
     return state.session
   }
 
+  async getMyProfile(): Promise<FounderProfile | BuilderProfile | null> {
+    await delay(40)
+    const state = loadState()
+    if (!state.session.isAuthenticated) return null
+    return (
+      state.founders.find((f) => f.id === state.session.userId) ??
+      state.builders.find((b) => b.id === state.session.userId) ??
+      null
+    )
+  }
+
   async completeBuilderOnboarding(input: BuilderOnboardingInput): Promise<BuilderProfile> {
-    await delay(150)
+    await delay(120)
     const state = loadState()
     const cleanGh = input.githubUsername.trim().replace(/^@/, '')
     const userId = state.session.userId || `builder-${Date.now()}`
@@ -766,8 +984,10 @@ class LocalCoforgeRepository implements ICoforgeRepository {
       location: input.location.trim(),
       techStack: input.techStack,
       rolesOpenTo: input.rolesOpenTo,
-      commitment: input.commitment,
+      commitmentPreference: input.commitmentPreference,
       compensationPreference: input.compensationPreference,
+      proofOfWorkUrl: input.proofOfWorkUrl.trim(),
+      resumeUrl: input.resumeUrl.trim(),
       proofOfWork: {
         githubUsername: cleanGh,
         githubVerified: true,
@@ -784,7 +1004,7 @@ class LocalCoforgeRepository implements ICoforgeRepository {
           },
         ],
         liveDemoUrls: [
-          { label: 'Primary Live Project', url: input.liveProjectUrl.trim() },
+          { label: 'Primary Live Project', url: input.proofOfWorkUrl.trim() },
           ...(input.portfolioUrl?.trim()
             ? [{ label: 'Portfolio', url: input.portfolioUrl.trim() }]
             : []),
@@ -810,15 +1030,16 @@ class LocalCoforgeRepository implements ICoforgeRepository {
       role: 'builder',
       userId,
       displayName: newBuilder.fullName,
-      email: newBuilder.contact.email,
+      email: input.email.trim(),
       onboardingComplete: true,
+      verificationStatus: 'verified',
     }
     saveState(state)
     return newBuilder
   }
 
   async completeFounderOnboarding(input: FounderOnboardingInput): Promise<FounderProfile> {
-    await delay(150)
+    await delay(120)
     const state = loadState()
     const userId = state.session.userId || `founder-${Date.now()}`
 
@@ -838,9 +1059,9 @@ class LocalCoforgeRepository implements ICoforgeRepository {
       compensationOffered: input.compensationOffered,
       compensationDetails: input.compensationDetails.trim(),
       commitment: input.commitment,
-      domainOrCinProof: input.domainOrCinProof.trim(),
+      startupDomainOrLinkedin: input.startupDomainOrLinkedin.trim(),
       websiteUrl: input.websiteUrl?.trim() || undefined,
-      zeroFeePledged: input.zeroFeePledged,
+      zeroFeePledgeAccepted: input.zeroFeePledgeAccepted,
       verificationStatus: 'verified',
       flagCount: 0,
       contact: {
@@ -857,18 +1078,39 @@ class LocalCoforgeRepository implements ICoforgeRepository {
       role: 'founder',
       userId,
       displayName: newFounder.founderName,
-      email: newFounder.contact.email,
+      email: input.email.trim(),
       onboardingComplete: true,
+      verificationStatus: 'verified',
     }
     saveState(state)
     return newFounder
+  }
+
+  async resubmitVerification(appealNote: string): Promise<void> {
+    await delay(80)
+    const state = loadState()
+    if (state.session.role === 'founder') {
+      state.founders = state.founders.map((f) =>
+        f.id === state.session.userId
+          ? { ...f, verificationStatus: 'pending', verificationNotes: appealNote }
+          : f,
+      )
+    } else if (state.session.role === 'builder') {
+      state.builders = state.builders.map((b) =>
+        b.id === state.session.userId
+          ? { ...b, verificationStatus: 'pending', verificationNotes: appealNote }
+          : b,
+      )
+    }
+    state.session = { ...state.session, verificationStatus: 'pending' }
+    saveState(state)
   }
 
   async getDiscoverFeed(
     role: UserRole,
     filters: DiscoverFilters,
   ): Promise<Array<FounderProfile | BuilderProfile>> {
-    await delay(80)
+    await delay(70)
     const state = loadState()
     const swipedIds = new Set(
       state.swipes.filter((s) => s.actorRole === role).map((s) => s.targetId),
@@ -877,57 +1119,69 @@ class LocalCoforgeRepository implements ICoforgeRepository {
     const stackQuery = filters.techStack.trim().toLowerCase()
 
     if (role === 'builder') {
-      return state.founders.filter((founder) => {
-        if (founder.verificationStatus !== 'verified') return false
-        if (swipedIds.has(founder.id)) return false
-        if (filters.stage !== 'All' && founder.stage !== filters.stage) return false
-        if (filters.roleType !== 'All' && !founder.rolesNeeded.includes(filters.roleType)) {
+      return state.founders
+        .filter((founder) => {
+          if (founder.verificationStatus === 'suspended' || founder.verificationStatus === 'rejected') {
+            return false
+          }
+          if (filters.verifiedOnly && founder.verificationStatus !== 'verified') return false
+          if (swipedIds.has(founder.id) || founder.id === state.session.userId) return false
+          if (filters.stage !== 'All' && founder.stage !== filters.stage) return false
+          if (filters.roleType !== 'All' && !founder.rolesNeeded.includes(filters.roleType)) {
+            return false
+          }
+          if (
+            filters.compensation !== 'All' &&
+            !founder.compensationOffered.includes(filters.compensation)
+          ) {
+            return false
+          }
+          if (
+            stackQuery &&
+            !founder.techStack.some((t) => t.toLowerCase().includes(stackQuery)) &&
+            !founder.startupName.toLowerCase().includes(stackQuery) &&
+            !founder.startupDomainOrLinkedin.toLowerCase().includes(stackQuery)
+          ) {
+            return false
+          }
+          return true
+        })
+        .map(stripContactForDiscovery)
+    }
+
+    return state.builders
+      .filter((builder) => {
+        if (builder.verificationStatus === 'suspended' || builder.verificationStatus === 'rejected') {
+          return false
+        }
+        if (filters.verifiedOnly && builder.verificationStatus !== 'verified') return false
+        if (swipedIds.has(builder.id) || builder.id === state.session.userId) return false
+        if (filters.commitment !== 'All' && builder.commitmentPreference !== filters.commitment) {
+          return false
+        }
+        if (filters.roleType !== 'All' && !builder.rolesOpenTo.includes(filters.roleType)) {
           return false
         }
         if (
           filters.compensation !== 'All' &&
-          !founder.compensationOffered.includes(filters.compensation)
+          !builder.compensationPreference.includes(filters.compensation)
         ) {
           return false
         }
         if (
           stackQuery &&
-          !founder.techStack.some((t) => t.toLowerCase().includes(stackQuery)) &&
-          !founder.startupName.toLowerCase().includes(stackQuery)
+          !builder.techStack.some((t) => t.toLowerCase().includes(stackQuery)) &&
+          !builder.fullName.toLowerCase().includes(stackQuery)
         ) {
           return false
         }
         return true
       })
-    }
-
-    return state.builders.filter((builder) => {
-      if (builder.verificationStatus === 'suspended' || builder.verificationStatus === 'rejected') {
-        return false
-      }
-      if (swipedIds.has(builder.id)) return false
-      if (filters.roleType !== 'All' && !builder.rolesOpenTo.includes(filters.roleType)) {
-        return false
-      }
-      if (
-        filters.compensation !== 'All' &&
-        !builder.compensationPreference.includes(filters.compensation)
-      ) {
-        return false
-      }
-      if (
-        stackQuery &&
-        !builder.techStack.some((t) => t.toLowerCase().includes(stackQuery)) &&
-        !builder.fullName.toLowerCase().includes(stackQuery)
-      ) {
-        return false
-      }
-      return true
-    })
+      .map(stripContactForDiscovery)
   }
 
   async recordSwipe(targetId: string, decision: 'pass' | 'interest'): Promise<SwipeResult> {
-    await delay(120)
+    await delay(100)
     const state = loadState()
     const { role, userId } = state.session
     if (!role) {
@@ -984,7 +1238,10 @@ class LocalCoforgeRepository implements ICoforgeRepository {
               builderId: activeBuilder.id,
               matchedAt: new Date().toISOString(),
               roleContext: sharedRole,
-              mutualNote: `Mutual interest confirmed between ${activeFounder.startupName} and ${activeBuilder.fullName}. Direct contact channels unlocked.`,
+              mutualNote: `Mutual interest confirmed between ${activeFounder.startupName} and ${activeBuilder.fullName}. Contact details unlocked.`,
+              contactUnlocked: true,
+              checkin48hSent: false,
+              matchOutcome: 'pending',
               founder: activeFounder,
               builder: activeBuilder,
             }
@@ -999,19 +1256,35 @@ class LocalCoforgeRepository implements ICoforgeRepository {
   }
 
   async getMatches(): Promise<MatchConnection[]> {
-    await delay(70)
+    await delay(60)
     const state = loadState()
     return state.matches
+  }
+
+  async updateMatchOutcome(
+    matchId: string,
+    outcome: MatchOutcome,
+  ): Promise<MatchConnection | null> {
+    await delay(80)
+    const state = loadState()
+    let updated: MatchConnection | null = null
+    state.matches = state.matches.map((m) => {
+      if (m.id !== matchId) return m
+      updated = { ...m, matchOutcome: outcome, checkin48hSent: true }
+      return updated
+    })
+    saveState(state)
+    return updated
   }
 
   async submitReport(params: {
     targetId: string
     targetName: string
     targetRole: UserRole
-    reason: ReportReason
+    reportCategory: ReportReason
     details: string
   }): Promise<SafetyReport> {
-    await delay(120)
+    await delay(100)
     const state = loadState()
 
     const report: SafetyReport = {
@@ -1020,9 +1293,10 @@ class LocalCoforgeRepository implements ICoforgeRepository {
       targetName: params.targetName,
       targetRole: params.targetRole,
       reportedByRole: state.session.role ?? 'builder',
-      reason: params.reason,
+      reportCategory: params.reportCategory,
       details: params.details.trim(),
       status: 'open',
+      moderationAction: 'none',
       createdAt: new Date().toISOString(),
     }
 

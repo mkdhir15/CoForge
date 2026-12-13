@@ -1,13 +1,17 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { Capacitor } from '@capacitor/core'
+import { App as CapApp } from '@capacitor/app'
+import { Browser } from '@capacitor/browser'
 import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 import { isSupabaseConfigured, supabase } from '../../lib/supabase'
 import { coforgeService } from '../../services/coforgeService'
 import { SIGNED_OUT_SESSION } from '../../services/mockData'
 import type { AuthSession, UserRole } from '../../types'
-import { AuthContext, type OAuthProvider, type OAuthResult } from './authContextStore'
+import { AuthContext, type AuthActionResult, type OAuthProvider } from './authContextStore'
 
 const PENDING_ROLE_KEY = 'coforge_pending_oauth_role'
+const CAPACITOR_CALLBACK_URL = 'io.supabase.coforge://login-callback/'
 const AUTH_INIT_TIMEOUT_MS = 3000
 
 function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
@@ -20,6 +24,15 @@ function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T
   ]).finally(() => {
     window.clearTimeout(timerId)
   })
+}
+
+function getUserDisplayName(user: { email?: string; user_metadata?: Record<string, unknown> }): string {
+  return (
+    (user.user_metadata?.full_name as string | undefined) ??
+    (user.user_metadata?.name as string | undefined) ??
+    user.email?.split('@')[0] ??
+    'Member'
+  )
 }
 
 export function AuthProvider({ children }: { children: ReactNode }) {
@@ -58,23 +71,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               coforgeService.syncOAuthSession({
                 userId: user.id,
                 email: user.email ?? '',
-                displayName:
-                  (user.user_metadata?.full_name as string | undefined) ??
-                  (user.user_metadata?.name as string | undefined) ??
-                  user.email?.split('@')[0] ??
-                  'Member',
+                displayName: getUserDisplayName(user),
               }),
               AUTH_INIT_TIMEOUT_MS,
               {
                 isAuthenticated: true,
                 role: null,
                 userId: user.id,
-                displayName:
-                  (user.user_metadata?.full_name as string | undefined) ??
-                  user.email?.split('@')[0] ??
-                  'Member',
+                displayName: getUserDisplayName(user),
                 email: user.email ?? '',
                 onboardingComplete: false,
+                verificationStatus: null,
               },
             )
             if (mounted) setSession(synced)
@@ -105,23 +112,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             coforgeService.syncOAuthSession({
               userId: user.id,
               email: user.email ?? '',
-              displayName:
-                (user.user_metadata?.full_name as string | undefined) ??
-                (user.user_metadata?.name as string | undefined) ??
-                user.email?.split('@')[0] ??
-                'Member',
+              displayName: getUserDisplayName(user),
             }),
             AUTH_INIT_TIMEOUT_MS,
             {
               isAuthenticated: true,
               role: null,
               userId: user.id,
-              displayName:
-                (user.user_metadata?.full_name as string | undefined) ??
-                user.email?.split('@')[0] ??
-                'Member',
+              displayName: getUserDisplayName(user),
               email: user.email ?? '',
               onboardingComplete: false,
+              verificationStatus: null,
             },
           )
           if (mounted) setSession(synced)
@@ -135,16 +136,45 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     })
 
+    // Capacitor Android deep-link OAuth handler (io.supabase.coforge://login-callback/)
+    let capListenerPromise: ReturnType<typeof CapApp.addListener> | null = null
+    if (Capacitor.isNativePlatform() && supabase) {
+      capListenerPromise = CapApp.addListener('appUrlOpen', async ({ url }) => {
+        if (!url.startsWith('io.supabase.coforge://login-callback')) return
+        try {
+          const parsed = new URL(url)
+          const code = parsed.searchParams.get('code')
+          if (code && supabase) {
+            await supabase.auth.exchangeCodeForSession(code)
+          } else if (parsed.hash && supabase) {
+            const hashParams = new URLSearchParams(parsed.hash.replace(/^#/, ''))
+            const access_token = hashParams.get('access_token')
+            const refresh_token = hashParams.get('refresh_token')
+            if (access_token && refresh_token) {
+              await supabase.auth.setSession({ access_token, refresh_token })
+            }
+          }
+        } catch {
+          toast.error('Failed to complete mobile sign-in callback.')
+        } finally {
+          await Browser.close().catch(() => undefined)
+        }
+      })
+    }
+
     return () => {
       mounted = false
       subscription?.data.subscription.unsubscribe()
+      if (capListenerPromise) {
+        void capListenerPromise.then((handle) => handle.remove()).catch(() => undefined)
+      }
     }
   }, [queryClient])
 
   const signInWithOAuth = async (
     provider: OAuthProvider,
     intendedRole?: UserRole,
-  ): Promise<OAuthResult> => {
+  ): Promise<AuthActionResult> => {
     if (!supabase || !isSupabaseConfigured) {
       return {
         ok: false,
@@ -161,14 +191,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     }
 
-    const redirectUrl = `${window.location.origin}/onboarding${
-      intendedRole ? `?role=${intendedRole}` : ''
-    }`
+    const isNative = Capacitor.isNativePlatform()
+    const redirectTo = isNative
+      ? CAPACITOR_CALLBACK_URL
+      : `${window.location.origin}/auth`
 
-    const { error } = await supabase.auth.signInWithOAuth({
+    const { data, error } = await supabase.auth.signInWithOAuth({
       provider,
       options: {
-        redirectTo: redirectUrl,
+        redirectTo,
+        skipBrowserRedirect: isNative,
       },
     })
 
@@ -176,7 +208,89 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return { ok: false, error: error.message }
     }
 
+    if (isNative && data.url) {
+      await Browser.open({ url: data.url })
+    }
+
     return { ok: true }
+  }
+
+  const signInWithEmail = async (
+    email: string,
+    password: string,
+  ): Promise<AuthActionResult> => {
+    if (!supabase || !isSupabaseConfigured) {
+      return {
+        ok: false,
+        error:
+          'Authentication requires VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY configured in your .env file.',
+      }
+    }
+
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    })
+
+    if (error) {
+      return { ok: false, error: error.message }
+    }
+
+    if (data.user) {
+      const synced = await coforgeService.syncOAuthSession({
+        userId: data.user.id,
+        email: data.user.email ?? email.trim(),
+        displayName: getUserDisplayName(data.user),
+      })
+      setSession(synced)
+    }
+
+    return { ok: true }
+  }
+
+  const signUpWithEmail = async (
+    email: string,
+    password: string,
+    intendedRole: UserRole,
+  ): Promise<AuthActionResult> => {
+    if (!supabase || !isSupabaseConfigured) {
+      return {
+        ok: false,
+        error:
+          'Authentication requires VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY configured in your .env file.',
+      }
+    }
+
+    try {
+      window.localStorage.setItem(PENDING_ROLE_KEY, intendedRole)
+    } catch {
+      // ignore
+    }
+
+    const { data, error } = await supabase.auth.signUp({
+      email: email.trim(),
+      password,
+      options: {
+        emailRedirectTo: `${window.location.origin}/auth`,
+        data: { intended_role: intendedRole },
+      },
+    })
+
+    if (error) {
+      return { ok: false, error: error.message }
+    }
+
+    if (data.user && data.session) {
+      const synced = await coforgeService.syncOAuthSession({
+        userId: data.user.id,
+        email: data.user.email ?? email.trim(),
+        displayName: getUserDisplayName(data.user),
+      })
+      setSession(synced)
+      return { ok: true }
+    }
+
+    return { ok: true, needsEmailConfirmation: true }
   }
 
   const signOut = async () => {
@@ -198,6 +312,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         isLoading,
         isSupabaseReady: isSupabaseConfigured,
         signInWithOAuth,
+        signInWithEmail,
+        signUpWithEmail,
         signOut,
         refreshSession,
       }}

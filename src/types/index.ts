@@ -1,14 +1,34 @@
 export type UserRole = 'founder' | 'builder'
 
-export type StartupStage = 'Idea' | 'MVP' | 'Traction'
+export type StartupStage = 'Idea' | 'MVP' | 'Early Traction' | 'Funded'
 
 export type RoleNeeded = 'Co-founder' | 'Intern' | 'Early Hire'
 
 export type CommitmentType = 'Full-time' | 'Part-time'
 
+export type BuilderCommitment =
+  | 'Co-Founder / Equity'
+  | 'Part-Time Sprint'
+  | 'Full-Time Founding Role'
+
 export type CompensationType = 'Equity' | 'Stipend' | 'Paid'
 
 export type VerificationStatus = 'verified' | 'pending' | 'rejected' | 'suspended'
+
+export type MatchOutcome =
+  | 'pending'
+  | 'intro_call_held'
+  | 'trial_sprint_started'
+  | 'partnership_formed'
+  | 'no_response'
+
+export type ReportReason =
+  | 'fee_demand'
+  | 'spam_or_fake'
+  | 'harassment'
+  | 'misrepresentation'
+
+export type ModerationAction = 'none' | 'warning' | 'suspended' | 'banned'
 
 export interface GitHubRepo {
   name: string
@@ -60,12 +80,13 @@ export interface FounderProfile {
   compensationOffered: CompensationType[]
   compensationDetails: string
   commitment: CommitmentType
-  domainOrCinProof: string
+  startupDomainOrLinkedin: string
   websiteUrl?: string
-  zeroFeePledged: boolean
+  zeroFeePledgeAccepted: boolean
   verificationStatus: VerificationStatus
+  verificationNotes?: string
   flagCount: number
-  contact: ContactChannels
+  contact?: ContactChannels
   createdAt: string
 }
 
@@ -79,20 +100,25 @@ export interface BuilderProfile {
   location: string
   techStack: string[]
   rolesOpenTo: RoleNeeded[]
-  commitment: CommitmentType
+  commitmentPreference: BuilderCommitment
   compensationPreference: CompensationType[]
+  proofOfWorkUrl: string
+  resumeUrl?: string
   proofOfWork: ProofOfWork
   verificationStatus: VerificationStatus
+  verificationNotes?: string
   flagCount: number
-  contact: ContactChannels
+  contact?: ContactChannels
   createdAt: string
 }
 
 export type DiscoverFilters = {
   stage: StartupStage | 'All'
+  commitment: BuilderCommitment | 'All'
   roleType: RoleNeeded | 'All'
   techStack: string
   compensation: CompensationType | 'All'
+  verifiedOnly: boolean
 }
 
 export interface SwipeAction {
@@ -111,11 +137,12 @@ export interface MatchConnection {
   matchedAt: string
   roleContext: RoleNeeded
   mutualNote: string
+  contactUnlocked: boolean
+  checkin48hSent: boolean
+  matchOutcome: MatchOutcome
   founder: FounderProfile
   builder: BuilderProfile
 }
-
-export type ReportReason = 'fee_demand' | 'fake_credentials' | 'harassment' | 'other'
 
 export interface SafetyReport {
   id: string
@@ -123,9 +150,10 @@ export interface SafetyReport {
   targetName: string
   targetRole: UserRole
   reportedByRole: UserRole
-  reason: ReportReason
+  reportCategory: ReportReason
   details: string
   status: 'open' | 'resolved' | 'dismissed'
+  moderationAction: ModerationAction
   createdAt: string
 }
 
@@ -136,6 +164,7 @@ export interface AuthSession {
   displayName: string
   email: string
   onboardingComplete: boolean
+  verificationStatus?: VerificationStatus | null
 }
 
 export interface BuilderOnboardingInput {
@@ -145,10 +174,10 @@ export interface BuilderOnboardingInput {
   location: string
   techStack: string[]
   rolesOpenTo: RoleNeeded[]
-  commitment: CommitmentType
+  commitmentPreference: BuilderCommitment
   compensationPreference: CompensationType[]
   githubUsername: string
-  liveProjectUrl: string
+  proofOfWorkUrl: string
   portfolioUrl?: string
   resumeUrl: string
   linkedinUrl: string
@@ -169,9 +198,9 @@ export interface FounderOnboardingInput {
   compensationOffered: CompensationType[]
   compensationDetails: string
   commitment: CommitmentType
-  domainOrCinProof: string
+  startupDomainOrLinkedin: string
   websiteUrl?: string
-  zeroFeePledged: boolean
+  zeroFeePledgeAccepted: boolean
   email: string
   linkedinUrl: string
   whatsapp?: string

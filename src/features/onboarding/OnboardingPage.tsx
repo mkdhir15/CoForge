@@ -18,6 +18,7 @@ import { Badge } from '../../components/Badge'
 import { cn } from '../../lib/utils'
 import { coforgeService } from '../../services/coforgeService'
 import type {
+  BuilderCommitment,
   CommitmentType,
   CompensationType,
   RoleNeeded,
@@ -46,7 +47,12 @@ const TECH_PRESETS = [
 
 const ROLE_OPTIONS: RoleNeeded[] = ['Co-founder', 'Early Hire', 'Intern']
 const COMP_OPTIONS: CompensationType[] = ['Equity', 'Paid', 'Stipend']
-const STAGE_OPTIONS: StartupStage[] = ['Idea', 'MVP', 'Traction']
+const STAGE_OPTIONS: StartupStage[] = ['Idea', 'MVP', 'Early Traction', 'Funded']
+const BUILDER_COMMITMENT_OPTIONS: BuilderCommitment[] = [
+  'Co-Founder / Equity',
+  'Part-Time Sprint',
+  'Full-Time Founding Role',
+]
 
 const builderSchema = z.object({
   fullName: z.string().min(2, 'Enter your full name'),
@@ -55,12 +61,16 @@ const builderSchema = z.object({
   location: z.string().min(2, 'Enter city or Remote'),
   techStack: z.array(z.string()).min(1, 'Select at least 1 tech stack tag'),
   rolesOpenTo: z.array(z.enum(['Co-founder', 'Intern', 'Early Hire'])).min(1, 'Select at least 1 role'),
-  commitment: z.enum(['Full-time', 'Part-time']),
+  commitmentPreference: z.enum([
+    'Co-Founder / Equity',
+    'Part-Time Sprint',
+    'Full-Time Founding Role',
+  ]),
   compensationPreference: z
     .array(z.enum(['Equity', 'Stipend', 'Paid']))
     .min(1, 'Select at least 1 compensation type'),
   githubUsername: z.string().min(2, 'GitHub username is required for Proof-of-Work'),
-  liveProjectUrl: z.string().url('Enter a valid live project URL (https://...)'),
+  proofOfWorkUrl: z.string().url('Enter a valid GitHub / live project URL (https://...)'),
   portfolioUrl: z.union([z.literal(''), z.string().url('Enter a valid URL')]).optional(),
   resumeUrl: z.string().url('Enter a valid resume link (https://...)'),
   linkedinUrl: z.string().url('Enter a valid LinkedIn URL (https://...)'),
@@ -77,7 +87,7 @@ const founderSchema = z.object({
   oneLinePitch: z.string().min(12, 'Add a crisp one-line pitch (min 12 chars)'),
   description: z.string().min(20, 'Describe your product & traction (min 20 chars)'),
   location: z.string().min(2, 'Enter city or Remote'),
-  stage: z.enum(['Idea', 'MVP', 'Traction']),
+  stage: z.enum(['Idea', 'MVP', 'Early Traction', 'Funded']),
   rolesNeeded: z.array(z.enum(['Co-founder', 'Intern', 'Early Hire'])).min(1, 'Pick at least 1 role'),
   techStack: z.array(z.string()).min(1, 'Pick at least 1 tech stack tag'),
   compensationOffered: z
@@ -85,17 +95,17 @@ const founderSchema = z.object({
     .min(1, 'Select at least 1 compensation option'),
   compensationDetails: z.string().min(4, 'Specify salary, stipend, or equity band'),
   commitment: z.enum(['Full-time', 'Part-time']),
-  domainOrCinProof: z
+  startupDomainOrLinkedin: z
     .string()
-    .min(5, 'Provide company domain or CIN/LLP registration proof'),
+    .min(5, 'Provide startup domain or company LinkedIn verification URL'),
   websiteUrl: z.union([z.literal(''), z.string().url('Enter a valid website URL')]).optional(),
   email: z.string().email('Enter your founder work email'),
   linkedinUrl: z.string().url('Enter your LinkedIn URL'),
   whatsapp: z.string().optional(),
-  zeroFeePledged: z
+  zeroFeePledgeAccepted: z
     .boolean()
     .refine((val) => val === true, {
-      message: 'Please confirm your startup verification details and candidate standards.',
+      message: 'You must accept the Zero-Fee Pledge before submitting.',
     }),
 })
 
@@ -146,10 +156,10 @@ export function OnboardingPage() {
       location: 'Bengaluru, IN (Remote)',
       techStack: ['TypeScript', 'React'],
       rolesOpenTo: ['Early Hire'],
-      commitment: 'Full-time',
+      commitmentPreference: 'Full-Time Founding Role',
       compensationPreference: ['Paid', 'Equity'],
       githubUsername: '',
-      liveProjectUrl: '',
+      proofOfWorkUrl: '',
       portfolioUrl: '',
       resumeUrl: '',
       linkedinUrl: '',
@@ -173,18 +183,21 @@ export function OnboardingPage() {
       compensationOffered: ['Paid', 'Equity'],
       compensationDetails: '',
       commitment: 'Full-time',
-      domainOrCinProof: '',
+      startupDomainOrLinkedin: '',
       websiteUrl: '',
       email: session?.email ?? '',
       linkedinUrl: '',
       whatsapp: '',
-      zeroFeePledged: false,
+      zeroFeePledgeAccepted: false,
     },
   })
 
   const builderTechStack = useWatch({ control: builderForm.control, name: 'techStack' })
   const builderRolesOpenTo = useWatch({ control: builderForm.control, name: 'rolesOpenTo' })
-  const builderCommitment = useWatch({ control: builderForm.control, name: 'commitment' })
+  const builderCommitmentPref = useWatch({
+    control: builderForm.control,
+    name: 'commitmentPreference',
+  })
   const builderCompPref = useWatch({
     control: builderForm.control,
     name: 'compensationPreference',
@@ -243,9 +256,7 @@ export function OnboardingPage() {
     clearPendingRole()
     await refreshSession()
     await queryClient.invalidateQueries()
-    toast.success('Builder profile saved!', {
-      description: 'You are ready to explore verified startups.',
-    })
+    toast.success('Builder Proof-of-Work profile saved!')
     navigate('/discover')
   }
 
@@ -254,9 +265,7 @@ export function OnboardingPage() {
     clearPendingRole()
     await refreshSession()
     await queryClient.invalidateQueries()
-    toast.success(`${values.startupName} profile saved!`, {
-      description: 'You are ready to discover GitHub-verified builders.',
-    })
+    toast.success(`${values.startupName} verified & published!`)
     navigate('/discover')
   }
 
@@ -265,19 +274,20 @@ export function OnboardingPage() {
       <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
           <Badge variant="trust" icon={<ShieldCheck className="h-3.5 w-3.5" />}>
-            {lockedRole ? `${lockedRole === 'founder' ? 'Founder' : 'Builder'} Profile` : 'Profile Onboarding'}
+            {lockedRole
+              ? `${lockedRole === 'founder' ? 'Founder' : 'Builder'} Profile`
+              : 'Role Onboarding & Trust Gate'}
           </Badge>
           <h1 className="mt-3 text-3xl font-bold tracking-tight text-zinc-900">
-            {role === 'builder' ? 'Your Proof-of-Work Profile' : 'Your Startup Profile'}
+            {role === 'builder' ? 'Your Proof-of-Work Profile' : 'Your Startup & Trust Pledge'}
           </h1>
           <p className="mt-1.5 text-sm text-zinc-600">
             {role === 'builder'
-              ? 'Anchor your profile with GitHub repositories, live deployments, and resume links.'
-              : 'Share your startup stage, open roles, compensation band, and company verification proof.'}
+              ? 'Anchor your profile with GitHub repositories, live builds, commitment preference, and resume.'
+              : 'Provide startup domain/LinkedIn proof and accept our Zero-Fee Pledge to connect with builders.'}
           </p>
         </div>
 
-        {/* Allow selecting role during initial onboarding; once onboarded, lock strictly to chosen role */}
         {!lockedRole && (
           <div className="flex items-center rounded-full border border-zinc-200 bg-[#F4F4F5] p-1">
             <button
@@ -381,7 +391,7 @@ export function OnboardingPage() {
           {/* Tech Stack Tags */}
           <div>
             <label className="mb-2 block text-xs font-semibold text-zinc-700">
-              Primary Tech Stack Tags *
+              Tech Stack Chips *
             </label>
             <div className="flex flex-wrap gap-2">
               {TECH_PRESETS.map((tag) => {
@@ -445,8 +455,39 @@ export function OnboardingPage() {
             )}
           </div>
 
-          {/* Roles, Commitment, Compensation */}
-          <div className="grid gap-5 sm:grid-cols-3">
+          {/* Commitment Preference */}
+          <div>
+            <label className="mb-2 block text-xs font-semibold text-zinc-700">
+              Commitment Preference *
+            </label>
+            <div className="grid gap-2 sm:grid-cols-3">
+              {BUILDER_COMMITMENT_OPTIONS.map((item) => {
+                const selected = builderCommitmentPref === item
+                return (
+                  <button
+                    key={item}
+                    type="button"
+                    onClick={() =>
+                      builderForm.setValue('commitmentPreference', item, {
+                        shouldValidate: true,
+                      })
+                    }
+                    className={cn(
+                      'rounded-xl border px-3 py-2.5 text-xs font-semibold transition',
+                      selected
+                        ? 'border-[#BEF264] bg-[#D9F99D] text-[#1A2E05]'
+                        : 'border-zinc-200 bg-white text-zinc-600 hover:border-zinc-300',
+                    )}
+                  >
+                    {item}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+
+          {/* Roles & Compensation */}
+          <div className="grid gap-5 sm:grid-cols-2">
             <div>
               <label className="mb-2 block text-xs font-semibold text-zinc-700">
                 Roles Open To *
@@ -482,34 +523,6 @@ export function OnboardingPage() {
                   {builderForm.formState.errors.rolesOpenTo.message}
                 </p>
               )}
-            </div>
-
-            <div>
-              <label className="mb-2 block text-xs font-semibold text-zinc-700">
-                Commitment *
-              </label>
-              <div className="flex gap-2">
-                {(['Full-time', 'Part-time'] as CommitmentType[]).map((item) => {
-                  const selected = builderCommitment === item
-                  return (
-                    <button
-                      key={item}
-                      type="button"
-                      onClick={() =>
-                        builderForm.setValue('commitment', item, { shouldValidate: true })
-                      }
-                      className={cn(
-                        'flex-1 rounded-lg border py-1.5 text-xs font-semibold transition',
-                        selected
-                          ? 'border-[#BEF264] bg-[#D9F99D] text-[#1A2E05]'
-                          : 'border-zinc-200 bg-white text-zinc-600',
-                      )}
-                    >
-                      {item}
-                    </button>
-                  )
-                })}
-              </div>
             </div>
 
             <div>
@@ -570,16 +583,16 @@ export function OnboardingPage() {
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
-                Live Project / Demo URL *
+                Proof-of-Work URL (GitHub / Live Project) *
               </label>
               <input
-                {...builderForm.register('liveProjectUrl')}
+                {...builderForm.register('proofOfWorkUrl')}
                 placeholder="https://my-shipped-project.vercel.app"
                 className={inputClasses}
               />
-              {builderForm.formState.errors.liveProjectUrl && (
+              {builderForm.formState.errors.proofOfWorkUrl && (
                 <p className="mt-1 text-xs text-rose-600">
-                  {builderForm.formState.errors.liveProjectUrl.message}
+                  {builderForm.formState.errors.proofOfWorkUrl.message}
                 </p>
               )}
             </div>
@@ -714,7 +727,7 @@ export function OnboardingPage() {
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
-                One-Line Pitch *
+                Pitch / Tagline *
               </label>
               <input
                 {...founderForm.register('oneLinePitch')}
@@ -758,8 +771,10 @@ export function OnboardingPage() {
           {/* Stage, Roles, Commitment, Compensation */}
           <div className="grid gap-5 sm:grid-cols-2">
             <div>
-              <label className="mb-2 block text-xs font-semibold text-zinc-700">Stage *</label>
-              <div className="flex gap-2">
+              <label className="mb-2 block text-xs font-semibold text-zinc-700">
+                Startup Stage *
+              </label>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {STAGE_OPTIONS.map((st) => {
                   const selected = founderStage === st
                   return (
@@ -768,7 +783,7 @@ export function OnboardingPage() {
                       type="button"
                       onClick={() => founderForm.setValue('stage', st, { shouldValidate: true })}
                       className={cn(
-                        'flex-1 rounded-lg border py-1.5 text-xs font-semibold transition',
+                        'rounded-lg border px-2 py-1.5 text-xs font-semibold transition',
                         selected
                           ? 'border-[#BEF264] bg-[#D9F99D] text-[#1A2E05]'
                           : 'border-zinc-200 bg-white text-zinc-600',
@@ -908,7 +923,7 @@ export function OnboardingPage() {
           <div className="grid gap-4 border-t border-zinc-200 pt-5 sm:grid-cols-2">
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
-                Compensation Band Details *
+                Role / Equity & Compensation Offer *
               </label>
               <input
                 {...founderForm.register('compensationDetails')}
@@ -924,16 +939,16 @@ export function OnboardingPage() {
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-zinc-700">
-                Company Email Domain / CIN / LLP Proof *
+                Startup Domain or Company LinkedIn *
               </label>
               <input
-                {...founderForm.register('domainOrCinProof')}
-                placeholder="e.g. startup.in • CIN U72900KA2026PTC..."
+                {...founderForm.register('startupDomainOrLinkedin')}
+                placeholder="e.g. https://startup.in or linkedin.com/company/..."
                 className={cn(inputClasses, 'font-mono')}
               />
-              {founderForm.formState.errors.domainOrCinProof && (
+              {founderForm.formState.errors.startupDomainOrLinkedin && (
                 <p className="mt-1 text-xs text-rose-600">
-                  {founderForm.formState.errors.domainOrCinProof.message}
+                  {founderForm.formState.errors.startupDomainOrLinkedin.message}
                 </p>
               )}
             </div>
@@ -971,25 +986,22 @@ export function OnboardingPage() {
             </div>
           </div>
 
-          {/* Startup Verification Affirmation */}
+          {/* Mandatory Zero-Fee Pledge Trust Gate */}
           <div className="rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] p-4">
             <label className="flex cursor-pointer items-start gap-3">
               <input
                 type="checkbox"
-                {...founderForm.register('zeroFeePledged')}
+                {...founderForm.register('zeroFeePledgeAccepted')}
                 className="mt-1 h-4 w-4 rounded border-emerald-400 text-[#059669] focus:ring-[#059669]"
               />
               <div className="text-xs leading-relaxed text-zinc-700">
-                <span className="font-bold text-[#059669]">
-                  Startup Verification & Integrity Pledge:
-                </span>{' '}
-                I confirm our company domain and registration details are accurate and that we
-                engage builders transparently for authentic equity, stipend, or salaried roles.
+                <span className="font-bold text-[#059669]">Mandatory Zero-Fee Trust Gate:</span>{' '}
+                I pledge never to charge builders any application, training, or onboarding fees.
               </div>
             </label>
-            {founderForm.formState.errors.zeroFeePledged && (
+            {founderForm.formState.errors.zeroFeePledgeAccepted && (
               <p className="mt-2 text-xs font-medium text-rose-600">
-                {founderForm.formState.errors.zeroFeePledged.message}
+                {founderForm.formState.errors.zeroFeePledgeAccepted.message}
               </p>
             )}
           </div>

@@ -8,15 +8,18 @@ import {
   CheckCircle2,
   Code2,
   Compass,
+  Download,
   FolderGit2,
   GitBranch,
   HeartHandshake,
   LockOpen,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Star,
 } from 'lucide-react'
 import { Badge } from '../../components/Badge'
+import { Modal } from '../../components/Modal'
 import { fadeUpVariants, SAAS_EASE, staggerContainerVariants } from '../../lib/motion'
 import { cn } from '../../lib/utils'
 import { INITIAL_BUILDERS, INITIAL_FOUNDERS } from '../../services/mockData'
@@ -28,12 +31,14 @@ const showcaseBuilders = INITIAL_BUILDERS.slice(0, 3)
 
 export function LandingPage() {
   const [showcaseTab, setShowcaseTab] = useState<'founders' | 'builders'>('founders')
+  const [apkModalOpen, setApkModalOpen] = useState(false)
+  const [checkingApk, setCheckingApk] = useState(false)
   const { session } = useAuth()
   const navigate = useNavigate()
 
   const handleRoleEntry = (role: 'founder' | 'builder') => {
     if (!session?.isAuthenticated) {
-      navigate(`/auth?role=${role}`)
+      navigate(`/auth?mode=signup&role=${role}`)
       return
     }
     if (!session.onboardingComplete) {
@@ -41,6 +46,28 @@ export function LandingPage() {
       return
     }
     navigate('/discover')
+  }
+
+  const handleDownloadApk = async () => {
+    setCheckingApk(true)
+    try {
+      const response = await fetch('/downloads/coforge-android.apk', { method: 'HEAD' })
+      const contentType = response.headers.get('content-type') ?? ''
+      if (response.ok && !contentType.includes('text/html')) {
+        const anchor = document.createElement('a')
+        anchor.href = '/downloads/coforge-android.apk'
+        anchor.download = 'coforge-android.apk'
+        document.body.appendChild(anchor)
+        anchor.click()
+        anchor.remove()
+        return
+      }
+      setApkModalOpen(true)
+    } catch {
+      setApkModalOpen(true)
+    } finally {
+      setCheckingApk(false)
+    }
   }
 
   return (
@@ -72,7 +99,7 @@ export function LandingPage() {
             >
               <motion.div variants={fadeUpVariants} className="mb-6 flex justify-center">
                 <Badge variant="trust" icon={<ShieldCheck className="h-3.5 w-3.5" />}>
-                  Verified Startups • Proof-of-Work Builders
+                  Zero-Fee Pledge • Verified Startup & Builder Matchmaking
                 </Badge>
               </motion.div>
 
@@ -90,44 +117,56 @@ export function LandingPage() {
                 variants={fadeUpVariants}
                 className="mx-auto mt-6 max-w-2xl text-base leading-relaxed text-zinc-600 sm:text-lg"
               >
-                Skip unverified resumes and cold spam. CoForge connects domain-verified startups
-                with engineers, designers, and co-founders backed by real GitHub repositories and
-                live deployments.
+                Skip unverified resumes and cold spam. CoForge pairs domain-verified, zero-fee
+                startups with engineers and designers backed by real GitHub code—unlocking direct
+                contact only on mutual match.
               </motion.p>
 
-              {/* Dual Pill CTAs */}
+              {/* Primary Create Account / Sign In + Role CTAs */}
               <motion.div
                 variants={fadeUpVariants}
-                className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row"
+                className="mt-8 flex flex-col items-center justify-center gap-3 sm:flex-row sm:flex-wrap"
               >
-                <button
-                  type="button"
-                  onClick={() => handleRoleEntry('founder')}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-zinc-200 bg-white px-6 py-3.5 text-sm font-semibold text-zinc-900 shadow-xs transition hover:bg-zinc-50 sm:w-auto"
-                >
-                  <Briefcase className="h-4 w-4 text-zinc-700" />
-                  <span>I’m a Founder</span>
-                  <ArrowRight className="h-4 w-4 text-zinc-500" />
-                </button>
-
                 <button
                   type="button"
                   onClick={() => handleRoleEntry('builder')}
                   className="inline-flex w-full items-center justify-center gap-2 rounded-full bg-zinc-900 px-6 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-zinc-800 sm:w-auto"
                 >
                   <Code2 className="h-4 w-4 text-[#BEF264]" />
-                  <span>I’m a Builder</span>
+                  <span>Create Account (Builder)</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
 
+                <button
+                  type="button"
+                  onClick={() => handleRoleEntry('founder')}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-full border border-zinc-200 bg-white px-6 py-3.5 text-sm font-semibold text-zinc-900 shadow-xs transition hover:bg-zinc-50 sm:w-auto"
+                >
+                  <Briefcase className="h-4 w-4 text-zinc-700" />
+                  <span>Create Account (Founder)</span>
+                </button>
+
                 <Link
-                  to="/discover"
+                  to="/auth?mode=signin"
                   className="inline-flex items-center gap-1.5 rounded-full px-4 py-3 text-sm font-semibold text-zinc-700 transition hover:bg-zinc-100 hover:text-zinc-900"
                 >
-                  <Compass className="h-4 w-4 text-[#059669]" />
-                  <span>Explore Matches</span>
+                  <span>Sign In</span>
                 </Link>
               </motion.div>
+
+              {/* Android APK Download Action */}
+              <div className="mt-4 flex justify-center">
+                <button
+                  type="button"
+                  disabled={checkingApk}
+                  onClick={() => void handleDownloadApk()}
+                  className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-[#F8FAFC] px-4 py-2 text-xs font-semibold text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-100 disabled:opacity-60"
+                >
+                  <Smartphone className="h-3.5 w-3.5 text-[#059669]" />
+                  <span>Download Android App (APK)</span>
+                  <Download className="h-3.5 w-3.5 text-zinc-500" />
+                </button>
+              </div>
 
               {/* Compact Mobile Illustration */}
               <div className="mt-8 flex justify-center md:hidden">
@@ -139,8 +178,24 @@ export function LandingPage() {
               </div>
             </motion.div>
 
-            {/* Right Breathing Spacer for Editorial Symmetry */}
+            {/* Right Breathing Spacer */}
             <div className="hidden lg:col-span-3 lg:block" aria-hidden="true" />
+          </div>
+
+          {/* Live Trust Pillars Strip */}
+          <div className="mx-auto mt-10 grid max-w-4xl grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="rounded-2xl border border-zinc-200 bg-white/90 p-4 text-center shadow-2xs">
+              <p className="font-mono text-sm font-bold text-[#059669]">100% Zero-Fee Pledge</p>
+              <p className="mt-1 text-xs text-zinc-600">Founders pledge ₹0 applicant fees</p>
+            </div>
+            <div className="rounded-2xl border border-zinc-200 bg-white/90 p-4 text-center shadow-2xs">
+              <p className="font-mono text-sm font-bold text-zinc-900">Verified Proof-of-Work</p>
+              <p className="mt-1 text-xs text-zinc-600">GitHub repos, live builds & resumes</p>
+            </div>
+            <div className="rounded-2xl border border-zinc-200 bg-white/90 p-4 text-center shadow-2xs">
+              <p className="font-mono text-sm font-bold text-indigo-700">Mutual Contact Unlock</p>
+              <p className="mt-1 text-xs text-zinc-600">Contacts hidden until both swipe right</p>
+            </div>
           </div>
 
           {/* Hero Showcase Window (Remote App Preview Frame) */}
@@ -148,7 +203,7 @@ export function LandingPage() {
             initial={{ opacity: 1, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, ease: SAAS_EASE }}
-            className="mx-auto mt-14 max-w-6xl rounded-2xl border border-zinc-200 bg-white shadow-xl"
+            className="mx-auto mt-12 max-w-6xl rounded-2xl border border-zinc-200 bg-white shadow-xl"
           >
             {/* Window Top Chrome */}
             <div className="flex flex-wrap items-center justify-between gap-3 rounded-t-2xl border-b border-zinc-200 bg-[#FAFAFA] px-5 py-3.5">
@@ -202,16 +257,16 @@ export function LandingPage() {
                         Verified Startups Hiring Early Builders
                       </h2>
                       <p className="text-xs text-zinc-500">
-                        Domain and CIN-verified startups actively recruiting co-founders, early
-                        hires, and engineering interns.
+                        Domain and LinkedIn-verified startups actively recruiting co-founders,
+                        early hires, and engineering interns.
                       </p>
                     </div>
                     <Link
                       to="/discover"
                       className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-3.5 py-1.5 text-xs font-semibold text-zinc-800 hover:bg-zinc-50"
                     >
+                      <Compass className="h-3.5 w-3.5 text-[#059669]" />
                       <span>Browse Feed</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
                     </Link>
                   </div>
 
@@ -327,12 +382,12 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* 3-Column Feature Cards with Mini UI Preview Widgets */}
+      {/* 3-Column Feature Cards */}
       <section className="py-20">
         <div className="mx-auto max-w-7xl px-4 sm:px-6">
           <div className="mb-12 max-w-2xl">
             <Badge variant="lime" className="mb-3">
-              How CoForge Works
+              How Mutual Unlock Works
             </Badge>
             <h2 className="text-3xl font-bold tracking-tight text-zinc-900 sm:text-4xl">
               High-signal matching built around shipped code & verified startups
@@ -340,7 +395,6 @@ export function LandingPage() {
           </div>
 
           <div className="grid gap-6 md:grid-cols-3">
-            {/* Card 1 */}
             <div className="flex flex-col justify-between rounded-2xl border border-zinc-200/80 bg-[#FAFAFA] p-8 daylight-card-shadow">
               <div>
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl bg-zinc-900 text-[#BEF264]">
@@ -377,18 +431,17 @@ export function LandingPage() {
               </div>
             </div>
 
-            {/* Card 2 */}
             <div className="flex flex-col justify-between rounded-2xl border border-zinc-200/80 bg-[#FAFAFA] p-8 daylight-card-shadow">
               <div>
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-indigo-200 bg-[#EEF2FF] text-indigo-700">
                   <HeartHandshake className="h-5 w-5" />
                 </span>
                 <h3 className="mt-5 text-lg font-bold tracking-tight text-zinc-900">
-                  2. Double Opt-In Match
+                  2. Double Opt-In Unlock
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-zinc-600">
-                  Filter by Stage, Role Type, Tech Stack, and Compensation. Direct contact
-                  unlocks only when both sides accept.
+                  Personal Email, LinkedIn, and direct contact links stay hidden until both Founder
+                  and Builder swipe right.
                 </p>
               </div>
 
@@ -414,28 +467,27 @@ export function LandingPage() {
               </div>
             </div>
 
-            {/* Card 3 */}
             <div className="flex flex-col justify-between rounded-2xl border border-zinc-200/80 bg-[#FAFAFA] p-8 daylight-card-shadow">
               <div>
                 <span className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] text-[#059669]">
                   <ShieldCheck className="h-5 w-5" />
                 </span>
                 <h3 className="mt-5 text-lg font-bold tracking-tight text-zinc-900">
-                  3. Verified Startup Identity
+                  3. Outcome Check-Ins
                 </h3>
                 <p className="mt-2 text-sm leading-relaxed text-zinc-600">
-                  Every startup anchors its profile with a verified company email domain or
-                  corporate registration proof before matching.
+                  Track intro calls, trial sprints, and partnerships formed with 48-hour check-ins
+                  and instant safety reporting.
                 </p>
               </div>
 
               <div className="mt-6 rounded-xl border border-zinc-200 bg-white p-3.5 shadow-2xs">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-zinc-900">RupeeLedger</span>
-                  <Badge variant="trust">Verified Startup</Badge>
+                  <span className="text-xs font-semibold text-zinc-900">48h Check-In</span>
+                  <Badge variant="trust">Intro Call Held</Badge>
                 </div>
                 <p className="mt-2 font-mono text-[11px] text-zinc-500">
-                  rupeeledger.com • CIN Verified
+                  Outcome logged • Trust score updated
                 </p>
               </div>
             </div>
@@ -443,65 +495,8 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* Trust & Proof-of-Work Standards */}
-      <section className="border-t border-zinc-200 bg-[#F8FAFC] py-16">
-        <div className="mx-auto grid max-w-7xl gap-6 px-4 sm:px-6 lg:grid-cols-2">
-          <div className="rounded-2xl border border-zinc-200 bg-white p-8 daylight-card-shadow">
-            <div className="flex items-center gap-2 text-[#059669]">
-              <BadgeCheck className="h-5 w-5" />
-              <span className="font-mono text-xs font-semibold uppercase tracking-wider">
-                Proof-of-Work Standard
-              </span>
-            </div>
-            <h3 className="mt-3 text-xl font-bold tracking-tight text-zinc-900">
-              Evaluate shipped systems in 10 seconds
-            </h3>
-            <p className="mt-2 text-sm leading-relaxed text-zinc-600">
-              Every builder card surfaces real GitHub repositories, primary languages, live demo
-              links, and verified resumes instead of generic resume buzzwords.
-            </p>
-            <ul className="mt-5 space-y-2.5 text-xs font-medium text-zinc-700">
-              <li className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-[#059669]" />
-                <span>Live GitHub repository inspection alongside curated deployments</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-[#059669]" />
-                <span>Direct resume and portfolio links unlocked upon mutual match</span>
-              </li>
-            </ul>
-          </div>
-
-          <div className="rounded-2xl border border-zinc-200 bg-white p-8 daylight-card-shadow">
-            <div className="flex items-center gap-2 text-indigo-700">
-              <ShieldCheck className="h-5 w-5" />
-              <span className="font-mono text-xs font-semibold uppercase tracking-wider">
-                Role-Separated Marketplace
-              </span>
-            </div>
-            <h3 className="mt-3 text-xl font-bold tracking-tight text-zinc-900">
-              Dedicated experiences for Founders and Builders
-            </h3>
-            <p className="mt-2 text-sm leading-relaxed text-zinc-600">
-              Sign in with Google or GitHub, complete your role-specific profile once, and work
-              inside a focused workspace built strictly for hiring or joining early-stage teams.
-            </p>
-            <ul className="mt-5 space-y-2.5 text-xs font-medium text-zinc-700">
-              <li className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-[#059669]" />
-                <span>Founders discover GitHub-verified engineering & design builders</span>
-              </li>
-              <li className="flex items-center gap-2">
-                <CheckCircle2 className="h-4 w-4 text-[#059669]" />
-                <span>Builders discover verified startups with transparent compensation</span>
-              </li>
-            </ul>
-          </div>
-        </div>
-      </section>
-
       {/* Bottom CTA Strip */}
-      <section className="border-t border-zinc-200 bg-white py-14">
+      <section className="border-t border-zinc-200 bg-[#F8FAFC] py-14">
         <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-6 px-4 sm:flex-row sm:items-center sm:px-6">
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-[#D9F99D] px-3 py-1 text-xs font-semibold text-[#1A2E05]">
@@ -509,28 +504,60 @@ export function LandingPage() {
               <span>Join CoForge Today</span>
             </div>
             <h3 className="mt-3 text-2xl font-bold tracking-tight text-zinc-900">
-              Sign in with Google or GitHub and start matching with high-signal teams.
+              Create your verified account and match with high-signal builders or startups.
             </h3>
           </div>
           <div className="flex flex-wrap gap-3">
-            <button
-              type="button"
-              onClick={() => handleRoleEntry('builder')}
+            <Link
+              to="/auth?mode=signup"
               className="inline-flex items-center gap-2 rounded-full bg-zinc-900 px-6 py-3 text-sm font-semibold text-white transition hover:bg-zinc-800"
             >
-              <span>Get Started as Builder</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => handleRoleEntry('founder')}
+              <BadgeCheck className="h-4 w-4 text-[#BEF264]" />
+              <span>Create Account</span>
+            </Link>
+            <Link
+              to="/auth?mode=signin"
               className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-6 py-3 text-sm font-semibold text-zinc-900 transition hover:bg-zinc-50"
             >
-              <span>Get Started as Founder</span>
-            </button>
+              <span>Sign In</span>
+            </Link>
           </div>
         </div>
       </section>
+
+      {/* Android APK Fallback Instructions Modal */}
+      <Modal
+        open={apkModalOpen}
+        onClose={() => setApkModalOpen(false)}
+        title="CoForge Android APK"
+        subtitle="Build or install the Capacitor Android package locally"
+      >
+        <div className="space-y-4 text-xs text-zinc-700">
+          <p className="leading-relaxed">
+            The compiled APK file (<code className="font-mono">/downloads/coforge-android.apk</code>
+            ) has not been uploaded to static hosting yet. You can generate and install the APK
+            directly from this Capacitor project:
+          </p>
+          <div className="rounded-xl border border-zinc-200 bg-[#F8FAFC] p-3.5 font-mono text-[11px] text-zinc-900">
+            <p>npm run build</p>
+            <p>npx cap sync android</p>
+            <p>npx cap open android</p>
+          </div>
+          <p className="text-zinc-500">
+            In Android Studio, select <strong>Build → Build Bundle(s) / APK(s) → Build APK</strong>{' '}
+            and place the generated APK at <code className="font-mono">public/downloads/coforge-android.apk</code>.
+          </p>
+          <div className="flex justify-end pt-2">
+            <button
+              type="button"
+              onClick={() => setApkModalOpen(false)}
+              className="rounded-full bg-zinc-900 px-5 py-2 text-xs font-semibold text-white hover:bg-zinc-800"
+            >
+              Got it
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   )
 }

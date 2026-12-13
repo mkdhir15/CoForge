@@ -18,23 +18,23 @@ interface ReportModalProps {
 const REASONS: Array<{ value: ReportReason; label: string; description: string }> = [
   {
     value: 'fee_demand',
-    label: 'Soliciting Applicant Payments',
-    description: 'Requested upfront registration, training, or deposit charges.',
+    label: 'Demanding Upfront Money / Fee (Zero-Fee Violation)',
+    description: 'Requested upfront application, training, or onboarding fees.',
   },
   {
-    value: 'fake_credentials',
-    label: 'Unverified Domain / Misleading Credentials',
-    description: 'Misleading company registration, CIN, or fabricated GitHub repositories.',
+    value: 'spam_or_fake',
+    label: 'Fake Profile or Spam',
+    description: 'Automated spam, impersonation, or synthetic profile activity.',
   },
   {
     value: 'harassment',
-    label: 'Spam or Abusive Outreach',
-    description: 'Unprofessional behavior or deceptive role description.',
+    label: 'Harassment or Abusive Behavior',
+    description: 'Hostile, discriminatory, or unprofessional conduct.',
   },
   {
-    value: 'other',
-    label: 'Other Safety Concern',
-    description: 'Any other trust or safety issue requiring moderation review.',
+    value: 'misrepresentation',
+    label: 'Misleading Startup / Proof-of-Work Details',
+    description: 'Inaccurate startup funding/domain claims or fabricated repositories.',
   },
 ]
 
@@ -46,7 +46,7 @@ export function ReportModal({
   targetRole,
   onReported,
 }: ReportModalProps) {
-  const [reason, setReason] = useState<ReportReason>('fake_credentials')
+  const [reportCategory, setReportCategory] = useState<ReportReason>('fee_demand')
   const [details, setDetails] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
 
@@ -62,15 +62,17 @@ export function ReportModal({
         targetId,
         targetName,
         targetRole,
-        reason,
+        reportCategory,
         details,
       })
       toast.success('Safety report submitted', {
-        description: 'Thank you for helping keep CoForge high-trust.',
+        description: 'Our trust & safety queue has logged this report.',
       })
       setDetails('')
       onReported?.()
       onClose()
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : 'Unable to submit report.')
     } finally {
       setIsSubmitting(false)
     }
@@ -80,28 +82,28 @@ export function ReportModal({
     <Modal
       open={open}
       onClose={onClose}
-      title="Report Profile"
+      title="Report Trust & Safety Issue"
       subtitle={`Target: ${targetName}`}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div className="flex items-start gap-2.5 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
           <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
           <p>
-            Flagged profiles are reviewed by our trust team and automatically restricted if
-            multiple verified reports are received.
+            CoForge enforces strict zero-fee and proof-of-work integrity standards. Verified
+            violations result in account suspension or permanent ban.
           </p>
         </div>
 
         <div className="space-y-2">
-          <label className="block text-xs font-semibold text-zinc-700">Reason</label>
+          <label className="block text-xs font-semibold text-zinc-700">Report Category</label>
           {REASONS.map((item) => (
             <button
               key={item.value}
               type="button"
-              onClick={() => setReason(item.value)}
+              onClick={() => setReportCategory(item.value)}
               className={cn(
                 'w-full rounded-xl border p-3 text-left transition',
-                reason === item.value
+                reportCategory === item.value
                   ? 'border-rose-400 bg-rose-50/70'
                   : 'border-zinc-200 bg-[#FAFAFA] hover:border-zinc-300',
               )}
